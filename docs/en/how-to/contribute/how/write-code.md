@@ -1,16 +1,17 @@
 # Writing, running, and testing code
 
-{% extends "contribute/how/write-code.md" %}
+<!-- rumdl-disable MD001 -->
+{% extends "_shared/contribute/how/write-code.md" %}
 
 {% block front_matter %}
 
-To begin working on code, ensure you have a [development environment](dev-environment.md) set up, and you are [working on a branch](branches.md)
+To begin working on code, ensure you have a [development environment](../how/dev-environment.md) set up, and you are [working on a branch](../how/branches.md)
 
 {% endblock %}
 
 {% block end_matter %}
 
-Once you have everything working, you can [submit a pull request](submit-pr.md) with your changes.
+Once you have everything working, you can [submit a pull request](../how/submit-pr.md) with your changes.
 
 {% endblock %}
 
@@ -23,7 +24,7 @@ Once you have everything working, you can [submit a pull request](submit-pr.md) 
 
 {% block testing_running_additional %}
 
-#### Testing Core  { #run-core-test-suite }
+#### Testing Core { #run-core-test-suite }
 
 To run the core test suite:
 
@@ -53,7 +54,7 @@ To run the core test suite:
 
 As with the full test suite, this should report [100% test coverage][code-coverage]
 
-#### Testing Travertino  { #run-travertino-test-suite }
+#### Testing Travertino { #run-travertino-test-suite }
 
 In addition to the core library, the Toga repository also includes Travertino, a package that defines the lower-level layout mechanisms and style definitions which core then builds on. Its test suite can be run just like that of core:
 
@@ -113,7 +114,6 @@ You can run both the core and Travertino tests with one command:
 
 This will run both test suites, and report the two coverage results one after the other. As with the previous tests, this should report [100% test coverage][code-coverage].
 
-
 {% endblock %}
 
 {% block testing_subset_additional %}
@@ -148,7 +148,7 @@ To run a Travertino test instead, add `-trav`:
 
 {% block testing_additional %}
 
-### The testbed  { #run-testbed }
+### The testbed { #run-testbed }
 
 The above test suites exercise `toga-core` and `travertino` - but what about the backends? To verify the behavior of the backends, Toga has a testbed app. This app uses the core API to exercise all the behaviors that the backend APIs need to perform - but uses an actual platform backend to implement that behavior.
 
@@ -156,7 +156,13 @@ Details on how the testbed works can be found in the [Testbed topic guide][testb
 
 #### Running the testbed app
 
-To run the testbed app, install [Briefcase](https://briefcase.readthedocs.io/en/latest/), and run the app in developer test mode as described below. Note that you should have only 1 backend -- the backend that you're planning to test -- installed in your virtual environment when running the test suite in developer mode.
+To run the testbed app, create a Python 3.12 virtual environment, install [Briefcase](https://briefcase.readthedocs.io/en/latest/), and run the app in developer test mode as described below. Note that you should have only 1 backend -- the backend that you're planning to test -- installed in your virtual environment when running the test suite in developer mode.
+
+/// note | Python 3.12 is required
+
+Although Toga supports any Python version from {{ min_python_version }} onwards, the testbed only supports Python 3.12. This is to simplify the testing process - the behavior of Toga across Python versions is established in the core tests; the testbed exists to verify that the core API works across platforms.
+
+///
 
 /// tab | macOS
 
@@ -266,7 +272,7 @@ This test will take a lot longer to run, but you'll see the widget (Button, in t
 
 #### Running the testbed for mobile platforms
 
-Developer mode is useful for testing desktop platforms (Cocoa, Winforms and GTK); but if you want to test a mobile backend, you'll need to use `briefcase run`.
+Developer mode is useful for testing desktop platforms (Cocoa, WinForms and GTK); but if you want to test a mobile backend, you'll need to use `briefcase run`.
 
 /// tab | macOS
 

@@ -85,8 +85,6 @@ Widgets:
 
   DetailedList:
     description: An ordered list with an icon, heading, and text for each item.
-    beta:
-      - winforms
     unsupported:
       - web
       - textual
@@ -160,7 +158,6 @@ Widgets:
     description: A labeled on/off button.
     beta:
       - web
-    unsupported:
       - textual
 
   Table:
@@ -188,12 +185,10 @@ Widgets:
   Tree:
     description: A hierarchical tree of tabular data.
     unsupported:
-      - winforms
       - iOS
       - android
       - web
       - textual
-      - qt
 
   WebView:
     description: An embedded web browser.
@@ -289,12 +284,20 @@ Data representation:
     description: Abstractions of managed atomic values.
     display: hide
 
+  Column:
+    description: Abstractions of tabular columns.
+    display: hide
+
   Types:
     description: Utility data structures used by Toga APIs.
     display: hide
 
   Validators:
     description: Mechanisms for validating that input meets a given set of criteria.
+    display: hide
+
+  DrawingAction:
+    description: Representation of a drawing action performed on a [Canvas](/reference/api/widgets/canvas.md).
     display: hide
 
 

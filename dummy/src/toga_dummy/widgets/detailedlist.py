@@ -9,16 +9,16 @@ class DetailedList(Widget):
         self._action("change source", source=source)
         self.interface.on_select()
 
-    def insert(self, index, item):
+    def source_insert(self, *, index, item):
         self._action("insert item", index=index, item=item)
 
-    def change(self, item):
+    def source_change(self, *, item):
         self._action("change item", item=item)
 
-    def remove(self, index, item):
+    def source_remove(self, *, index, item):
         self._action("remove item", index=index, item=item)
 
-    def clear(self):
+    def source_clear(self):
         self._action("clear")
 
     def get_selection(self):

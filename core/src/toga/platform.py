@@ -1,11 +1,13 @@
 from __future__ import annotations
 
-import importlib
 import os
 import sys
-from functools import cache
-from importlib.metadata import entry_points
-from types import ModuleType
+import warnings
+from email.utils import getaddresses
+from functools import cache, cached_property
+from importlib.metadata import distributions, entry_points
+
+from . import NotImplementedWarning
 
 # Map python sys.platform with toga platforms names
 _TOGA_PLATFORMS = {
@@ -20,6 +22,34 @@ _TOGA_PLATFORMS = {
     "emscripten": "web",
     "win32": "windows",
 }
+
+# Official Toga interface entry-point groups.
+_TOGA_INTERFACES = {"toga_core"}
+
+# The maintainer contact that every official BeeWare package declares in its metadata.
+_BEEWARE_MAINTAINER = "team@beeware.org"
+
+
+def _is_official_interface(interface: str) -> bool:
+    """Determine whether an interface group is provided by an official BeeWare package.
+
+    An interface is official if it is one of Toga's own, or if any installed
+    distribution that provides implementations for it (entry points in an
+    `<interface>.backend.*` group) lists the BeeWare Team as a maintainer.
+    """
+    if interface in _TOGA_INTERFACES:
+        return True
+
+    prefix = f"{interface}.backend."
+    for dist in distributions():
+        if not any(ep.group.startswith(prefix) for ep in dist.entry_points):
+            continue
+
+        maintainers = dist.metadata.get_all("Maintainer-email", [])
+        if any(addr == _BEEWARE_MAINTAINER for _, addr in getaddresses(maintainers)):
+            return True
+
+    return False
 
 
 def get_current_platform() -> str | None:
@@ -56,91 +86,211 @@ used by `current_platform` do not exactly match the names returned by
 
 
 def find_backends():
-    # As of Setuptools 65.5, entry points are returned duplicated if the
-    # package is installed editable. Use a set to ensure that each entry point
-    # is only returned once.
+    # As of Setuptools 65.5, entry points are returned duplicated if the package is
+    # installed editable. Use a set to ensure that each entry point is only returned
+    # once.
     # See https://github.com/pypa/setuptools/issues/3649
     return sorted(set(entry_points(group="toga.backends")))
 
 
+def _backends_list(backends):
+    return ", ".join([f"{backend.value!r} ({backend.name})" for backend in backends])
+
+
 @cache
-def get_platform_factory() -> ModuleType:
-    """Determine the current host platform and import the platform factory.
+def get_backend():
+    if (backend := os.environ.get("TOGA_BACKEND")) is not None:
+        return backend
 
-    If the `TOGA_BACKEND` environment variable is set, the factory will be loaded
-    from that module.
-
-    Raises [`RuntimeError`][] if an appropriate host platform cannot be identified.
-
-    :returns: The factory for the host platform.
-    """
-    if backend_value := os.environ.get("TOGA_BACKEND"):
-        try:
-            factory = importlib.import_module(f"{backend_value}.factory")
-        except ModuleNotFoundError as exc:
-            toga_backends_values = ", ".join(
-                [f"{backend.value!r}" for backend in find_backends()]
-            )
-            # Android doesn't report Python exception chains in crashes
-            # (https://github.com/chaquo/chaquopy/issues/890), so include the original
-            # exception message in case the backend does exist but throws a
-            # ModuleNotFoundError from one of its internal imports.
-            raise RuntimeError(
-                f"The backend specified by TOGA_BACKEND ({backend_value!r}) could "
-                f"not be loaded ({exc}). It should be one of: {toga_backends_values}."
-            ) from exc
-
-    else:
-        toga_backends = find_backends()
-        if len(toga_backends) == 0:
-            raise RuntimeError("No Toga backend could be loaded.")
-        elif len(toga_backends) == 1:
-            backend = toga_backends[0]
-        else:
-            # multiple backends are installed: choose the one that
-            # matches the host platform
+    installed_backends = find_backends()
+    match len(installed_backends):
+        case 0:
+            raise RuntimeError("No Toga backend could be found.")
+        case 1:
+            return installed_backends[0].value
+        case _:
+            # Multiple backends are installed: choose the one that matches the host
+            # platform.
             matching_backends = [
-                backend for backend in toga_backends if backend.name == current_platform
+                backend
+                for backend in installed_backends
+                if backend.name == current_platform
             ]
-            if len(matching_backends) == 0:
-                toga_backends_string = ", ".join(
-                    [f"{backend.value!r} ({backend.name})" for backend in toga_backends]
+            match len(matching_backends):
+                case 0:
+                    backends_list = _backends_list(installed_backends)
+                    raise RuntimeError(
+                        f"Multiple Toga backends are installed ({backends_list}), "
+                        f"but none of them match your current platform "
+                        f"({current_platform!r}). Install a backend for your current "
+                        f"platform, or use TOGA_BACKEND to specify a backend."
+                    )
+                case 1:
+                    return matching_backends[0].value
+                case _:
+                    backends_list = _backends_list(matching_backends)
+                    raise RuntimeError(
+                        f"Multiple candidate toga backends found: ({backends_list}). "
+                        f"Uninstall the backends you don't require, or use "
+                        f"TOGA_BACKEND to specify a backend."
+                    )
+
+
+class Factory:
+    """An object that lazily loads backend implementations from entry points."""
+
+    def __init__(self, interface=None):
+        if interface is None:
+            self.interface = "toga_core"
+        else:
+            if interface.startswith("toga_"):
+                if not _is_official_interface(interface):
+                    warnings.warn(
+                        f"Unrecognized official Toga interface '{interface}'. "
+                        "Third party interface names should start with 'togax_'",
+                        RuntimeWarning,
+                        stacklevel=2,
+                    )
+            elif not interface.startswith("togax_"):
+                warnings.warn(
+                    "Third party interface names should start with 'togax_'",
+                    RuntimeWarning,
+                    stacklevel=2,
                 )
-                raise RuntimeError(
-                    f"Multiple Toga backends are installed ({toga_backends_string}), "
-                    f"but none of them match your current platform "
-                    f"({current_platform!r}). "
-                    f"Install a backend for your current platform, or use "
-                    f"TOGA_BACKEND to specify a backend."
+            self.interface = interface
+        self._entrypoints = None
+        self._overrides = {}
+
+    @cached_property
+    def backend(self) -> str:
+        return get_backend()
+
+    @cached_property
+    def group(self) -> str:
+        return f"{self.interface}.backend.{self.backend}"
+
+    def not_implemented(self, feature):
+        NotImplementedWarning.warn(self.backend, feature)
+
+    def _load_entrypoints(self):
+        self._entrypoints = {}
+        for entrypoint in entry_points(group=self.group):
+            if entrypoint.name in self._entrypoints:  # pragma: no cover
+                # can't test this in core tests
+                other = self._entrypoints[entrypoint.name]
+                warnings.warn(
+                    f"Entrypoint {entrypoint.name!r} is defined multiple times in "
+                    f"group {self.group}: {other.value} and {entrypoint.value}. "
+                    "The first will be used.",
+                    RuntimeWarning,
+                    stacklevel=2,
                 )
-            if len(matching_backends) > 1:
-                toga_backends_string = ", ".join(
-                    [
-                        f"{backend.value!r} ({backend.name})"
-                        for backend in matching_backends
-                    ]
-                )
-                raise RuntimeError(
-                    f"Multiple candidate toga backends found: "
-                    f"({toga_backends_string}). "
-                    f"Uninstall the backends you don't require, or use "
-                    f"TOGA_BACKEND to specify a backend."
-                )
-            backend = matching_backends[0]
-        factory = importlib.import_module(f"{backend.value}.factory")
+            else:
+                self._entrypoints[entrypoint.name] = entrypoint
+
+    def register(self, name: str, impl: type) -> None:
+        """Use `impl` instead of the entry point for `name`."""
+        if name in self._overrides:
+            warnings.warn(
+                f"{name!r} has already been registered for the {self.interface} "
+                f"interface as {self._overrides[name].__qualname__}. "
+                f"{impl.__qualname__} will be used instead.",
+                RuntimeWarning,
+                stacklevel=3,
+            )
+        elif name in self.__dict__:
+            old = self.__dict__[name]
+            warnings.warn(
+                f"{impl.__qualname__} was registered for {name!r} after the original "
+                f"implementation ({old.__qualname__}) had already been loaded. "
+                f"Objects that have already been created will continue to use "
+                f"{old.__qualname__}; only new objects will use {impl.__qualname__}.",
+                RuntimeWarning,
+                stacklevel=3,
+            )
+        self._overrides[name] = impl
+        setattr(self, name, impl)
+
+    def __getattr__(self, name):
+        if self._entrypoints is None:
+            self._load_entrypoints()
+        if name in self._entrypoints:
+            value = self._entrypoints[name].load()
+            setattr(self, name, value)
+            return value
+        else:
+            raise NotImplementedError(
+                f"The {self.backend!r} backend for the {self.interface} interface "
+                f"doesn't implement {name}"
+            )
+
+
+def get_factory(interface: str | None = None) -> Factory:
+    """Return the implementation factory for an interface group.
+
+    The object that is returned is a namespace whose attributes are the implementation
+    classes for the current backend contributed by the appropriate entry points.
+
+    :param interface: the name of the interface group for the factory, or None
+        for the default `"toga_core"` interface.  Third-party interface group
+        names should start with `"togax_"`; the `"toga_"` prefix is reserved for
+        packages maintained by the BeeWare project.
+    :returns: The factory namespace object.
+    """
+    if interface is None:
+        interface = "toga_core"
+    return _get_factory(interface, get_backend())
+
+
+@cache
+def _get_factory(interface: str, backend: str) -> Factory:
+    # This is the internal implementation of get_factory(). It is split into two
+    # parts because the @cache decorator keys on the full parameter list, but we
+    # need `get_factory()`, `get_factory(None)`, and `get_factory('toga_core')`
+    # to all return the same cache entry.
+    factory = Factory(interface)
+    if interface == "toga_core" and len(entry_points(group=factory.group)) == 0:
+        toga_backends_values = ", ".join([f"{b.value!r}" for b in find_backends()])
+        raise RuntimeError(
+            f"Backend {backend!r} doesn't define any {factory.group!r} entry "
+            "points. Backends must register their implementations using entry "
+            "points; factory modules are no longer supported. Valid backends "
+            f"are: {toga_backends_values}."
+        )
     return factory
 
 
+# Expose the cache from the internal implementation to the public API
+get_factory.cache_clear = _get_factory.cache_clear
+
+
+def register_impl(name: str, interface: str | None = None):
+    """Class decorator that replaces the backend's implementation of `name`.
+
+    Register the class before any object that uses `name` is created.
+
+    :param name: The implementation to replace (e.g., `"App"`).
+    :param interface: The interface group, or None for `"toga_core"`.
+    """
+
+    def decorator(cls):
+        get_factory(interface).register(name, cls)
+
+        return cls
+
+    return decorator
+
+
 backend: str
-"""The name of the backend that is being used by Toga to implement
-platform-specific capabilities (e.g., `toga_cocoa`, `toga_gtk`).
+"""The name of the backend that is being used by Toga to implement platform-specific
+capabilities (e.g., `toga_cocoa`, `toga_gtk`).
 """
 
 
 def __getattr__(name):
     if name == "backend":
         global backend
-        backend = get_platform_factory().__package__
+        backend = get_backend()
         return backend
     else:
         raise AttributeError(f"module '{__name__}' has no attribute '{name}'") from None

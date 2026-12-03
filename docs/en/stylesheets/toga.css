@@ -24,11 +24,11 @@
     min-width: unset;
 }
 
-.api-reference + .md-typeset__scrollwrap :is(th, td:first-child) {
-    font-size: 0.7rem;
+:is(#availability-title, .api-reference) + .md-typeset__scrollwrap :is(th, td:first-child) {
+    font-size: 1rem;
 }
 
-/* Shrinl padding for the availability dots, to leave more room for description. */
+/* Shrink padding for the availability dots, to leave more room for description. */
 .api-reference + .md-typeset__scrollwrap :is(th, td):not(:first-child) {
     padding: .15rem;
 }
@@ -49,4 +49,21 @@
 
 #api-status-key + .md-typeset__scrollwrap th {
     display: none;
+}
+
+/*
+ * Widget reference screenshots are transparent PNGs captured against the
+ * platform's default light surface. In dark mode the transparency lets the
+ * page background bleed through, which renders dark widget chrome (or pure
+ * white labels) against a dark page and makes the screenshot hard to read
+ * (issue #4389). Wrap them in a light surface in dark mode so the widget
+ * stays legible regardless of the documentation theme.
+ */
+[data-md-color-scheme="slate"] .md-typeset img:is(
+    [src*="/reference/images/"],
+    [src*="../images/"][alt*=" on "]
+) {
+    background-color: #ffffff;
+    padding: 0.25rem;
+    border-radius: 0.2rem;
 }

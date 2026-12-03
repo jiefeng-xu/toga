@@ -36,10 +36,24 @@ class BaseProbe:
         self.dpi = activity.getResources().getDisplayMetrics().densityDpi
         self.scale_factor = self.dpi / 160
 
+    def approx_width(self, width):
+        return approx(width, rel=0.01)
+
+    def approx_height(self, height):
+        return approx(height, rel=0.01)
+
     def __del__(self):
-        self.root_view.getViewTreeObserver().removeOnGlobalLayoutListener(
-            self.layout_listener
-        )
+        # Save `self` attributes in local variables, because they may be cleared after
+        # __del__ returns.
+        root_view = self.root_view
+        listener = self.layout_listener
+
+        # __del__ may be called on any thread, but Android APIs must be called on the
+        # main thread.
+        def cleanup_layout_listener():
+            root_view.getViewTreeObserver().removeOnGlobalLayoutListener(listener)
+
+        self.app.loop.call_soon_threadsafe(cleanup_layout_listener)
 
     def get_dialog_view(self):
         new_windows = [
@@ -47,12 +61,13 @@ class BaseProbe:
             for name in self.window_manager.getViewRootNames()
             if name not in self.original_window_names
         ]
-        if len(new_windows) == 0:
-            return None
-        elif len(new_windows) == 1:
-            return self.window_manager.getRootView(new_windows[0])
-        else:
-            raise RuntimeError(f"More than one new window: {new_windows}")
+        match len(new_windows):
+            case 0:
+                return None
+            case 1:
+                return self.window_manager.getRootView(new_windows[0])
+            case _:
+                raise RuntimeError(f"More than one new window: {new_windows}")
 
     def get_dialog_buttons(self, dialog_view):
         button_panel = dialog_view.findViewById(R.id.button1).getParent()
@@ -87,7 +102,7 @@ class BaseProbe:
             event = self.layout_listener.event
             event.clear()
             await asyncio.wait_for(event.wait(), 5)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             print("Redraw timed out")
 
         # If we're running slow, or we have a wait condition,

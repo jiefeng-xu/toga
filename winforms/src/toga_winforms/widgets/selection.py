@@ -30,27 +30,27 @@ class Selection(Widget):
         if self._send_notifications:
             self.interface.on_change()
 
-    def clear(self):
+    def source_clear(self):
         self.native.Items.Clear()
         self.on_change()
 
-    def insert(self, index, item):
+    def source_insert(self, *, index, item):
         self.native.Items.Insert(index, self.interface._title_for_item(item))
 
         # WinfForm.ComboBox does not select the first item, so it's done here.
         if self.native.SelectedIndex == -1:
             self.native.SelectedIndex = 0
 
-    def change(self, item):
+    def source_change(self, *, item):
         index = self.interface._items.index(item)
         with self.suspend_notifications():
-            self.insert(index, item)
-            self.remove(index + 1, item)
+            self.source_insert(index=index, item=item)
+            self.source_remove(index=index + 1, item=item)
 
         # Changing the item text can change the layout size.
         self.interface.refresh()
 
-    def remove(self, index, item):
+    def source_remove(self, *, index, item):
         selection_change = self.get_selected_index() == index
         self.native.Items.RemoveAt(index)
 

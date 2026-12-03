@@ -107,9 +107,10 @@ class TogaTable(NSTableView):
     # target methods
     @objc_method
     def onDoubleClick_(self, sender) -> None:
-        clicked = self.interface.data[self.clickedRow]
+        if self.clickedRow >= 0:
+            clicked = self.interface.data[self.clickedRow]
 
-        self.interface.on_activate(row=clicked)
+            self.interface.on_activate(row=clicked)
 
 
 class Table(Widget):
@@ -153,7 +154,7 @@ class Table(Widget):
     def change_source(self, source):
         self.native_table.reloadData()
 
-    def insert(self, index, item):
+    def source_insert(self, *, index, item):
         # set parent = None if inserting to the root item
         index_set = NSIndexSet.indexSetWithIndex(index)
 
@@ -161,7 +162,7 @@ class Table(Widget):
             index_set, withAnimation=NSTableViewAnimation.EffectNone
         )
 
-    def change(self, item):
+    def source_change(self, *, item):
         row_index = self.interface.data.index(item)
         row_indexes = NSIndexSet.indexSetWithIndex(row_index)
         column_indexes = NSIndexSet.indexSetWithIndexesInRange(
@@ -172,13 +173,13 @@ class Table(Widget):
             row_indexes, columnIndexes=column_indexes
         )
 
-    def remove(self, index, item):
+    def source_remove(self, *, index, item):
         indexes = NSIndexSet.indexSetWithIndex(index)
         self.native_table.removeRowsAtIndexes(
             indexes, withAnimation=NSTableViewAnimation.EffectNone
         )
 
-    def clear(self):
+    def source_clear(self):
         self.native_table.reloadData()
 
     def get_selection(self):
@@ -221,8 +222,8 @@ class Table(Widget):
 
         column.headerCell.stringValue = toga_column.heading
 
-    def insert_column(self, index, heading, accessor):
-        self._insert_column(index, self.interface._columns[index])
+    def insert_column(self, index, column):
+        self._insert_column(index, column)
         self.native_table.sizeToFit()
 
     def remove_column(self, index):

@@ -1,15 +1,16 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, TypeVar
 
 import toga
 from toga.handlers import wrapped_handler
-from toga.sources import Node, Source, TreeSource, TreeSourceT
-from toga.sources.columns import AccessorColumn, ColumnT
+from toga.sources import AccessorColumn, ColumnT, Node, Source, TreeSource, TreeSourceT
 from toga.style import Pack
 
 from .base import Widget
+
+Value = TypeVar("Value", contravariant=False, covariant=False)
 
 
 class OnSelectHandler(Protocol):
@@ -33,72 +34,56 @@ class OnActivateHandler(Protocol):
 class Tree(Widget):
     def __init__(
         self,
-        headings: Iterable[str] | None = None,
+        columns: Iterable[str | ColumnT[Value]] | None = None,
         id: str | None = None,
         style: Pack | None = None,
         data: TreeSourceT | object | None = None,
-        accessors: Iterable[str] | None = None,
         multiple_select: bool = False,
         on_select: toga.widgets.tree.OnSelectHandler | None = None,
         on_activate: toga.widgets.tree.OnActivateHandler | None = None,
         missing_value: str = "",
+        *,
+        show_headings: bool = True,
         **kwargs,
     ):
         """Create a new Tree widget.
 
-        :param headings: The column headings for the tree. Headings can only contain one
-            line; any text after a newline will be ignored.
-
-            A value of [`None`][] will produce a table without headings.
-            However, if you do this, you *must* give a list of accessors.
-
+        :param columns: The column objects or heading strings for the tree. Column
+            objects must implement the ['ColumnT'][toga.sources.ColumnT] protocol.
+            Heading strings will be converted to
+            ['AccessorColumn'][toga.sources.AccessorColumn] instances automatically.
+            Heading strings can only contain one line; any text after a newline will be
+            ignored.
         :param id: The ID for the widget.
         :param style: A style object. If no style is provided, a default style will be
             applied to the widget.
-        :param data: Initial [`data`][toga.Tree.data] to be displayed in the tree.
-
-        :param accessors: Defines the attributes of the data source that will be used to
-            populate each column. Must be either:
-
-            * `None` to derive accessors from the headings, as described above; or
-            * A list of the same size as `headings`, specifying the accessors for each
-              heading. A value of [`None`][] will fall back to the default generated
-              accessor; or
-            * A dictionary mapping headings to accessors. Any missing headings will fall
-              back to the default generated accessor.
-
-            The accessors are also passed to any `TreeSources` created by the Tree to
-            tell the source how to map lists and tuples to accessor values. This
-            ordering does not change even when columns are added or removed.
-
+        :param data: Initial [`data`][toga.Tree.data] to be displayed in the tree. This
+            can be an object which implements the `TreeSourceT` protocol, an Iterable
+            object, or [`None`][]. An Iterable object will be automatically converted to
+            a [`TreeSource`][toga.sources.TreeSource].
         :param multiple_select: Does the tree allow multiple selection?
         :param on_select: Initial [`on_select`][toga.Tree.on_select] handler.
         :param on_activate: Initial [`on_activate`][toga.Tree.on_activate] handler.
         :param missing_value: The string that will be used to populate a cell when the
-            value provided by its accessor is [`None`][], or the accessor isn't
-            defined.
-        :param kwargs: Initial style properties.
+            value provided by its accessor is [`None`][], or the accessor isn't defined.
+        :param show_headings: Whether or not to show headings at the top of the tree.
+        :param kwargs: Initial [Pack](/reference/api/style/pack.md) style properties.
+            These override matching properties on the `style` argument.
         """
         self._data: TreeSourceT | TreeSource
 
-        self._missing_value = missing_value or ""
-        self._show_headings = headings is not None
+        self._missing_value = missing_value if missing_value else ""
         self._multiple_select = multiple_select
 
-        if headings is None and accessors is None:
-            raise ValueError(
-                "Cannot create a tree without either headings or accessors."
-            )
+        if columns is None:
+            raise ValueError("Cannot create a tree without columns.")
+        columns = [
+            AccessorColumn(column) if isinstance(column, str) else column
+            for column in columns
+        ]
+        self._show_headings = show_headings
 
-        self._columns: list[ColumnT] = (
-            AccessorColumn.columns_from_headings_and_accessors(headings, accessors)
-        )
-
-        # The accessors used for ad-hoc TreeSources may have more than just column
-        # accessors.
-        self._data_accessor_order: list[str] = (
-            self.accessors if accessors is None else list(accessors)
-        )
+        self._columns: list[ColumnT] = columns
 
         # Prime some properties that need to exist before the tree is created.
         self.on_select = None
@@ -140,20 +125,35 @@ class Tree(Widget):
 
         * Otherwise, the value must be a dictionary or an iterable, which is copied
           into a new TreeSource as shown [here][treesource-item].
+
+        In the last two cases, when creating a new or empty TreeSource, the
+        accessors of the old source are copied to the new one or, if that is
+        impossible, the accessors of the columns are used.
         """
         return self._data
 
     @data.setter
     def data(self, data: TreeSourceT | object | None) -> None:
-        if hasattr(self, "_data"):
+        old_data = getattr(self, "_data", None)
+        if old_data is not None:
             self._data.remove_listener(self._impl)
 
         if data is None:
-            self._data = TreeSource(accessors=self._data_accessor_order, data=[])
-        elif isinstance(data, Source):
+            data = []
+
+        if isinstance(data, Source):
             self._data = data
         else:
-            self._data = TreeSource(accessors=self._data_accessor_order, data=data)
+            # try to copy the accessors from the previous data source
+            accessors = getattr(old_data, "accessors", None)
+            if accessors is None:
+                # failing that, use the accessors from the columns, if any
+                accessors = [
+                    column.accessor
+                    for column in self.columns
+                    if getattr(column, "accessor", None) is not None
+                ]
+            self._data = TreeSource(accessors=accessors, data=data)
 
         self._data.add_listener(self._impl)
         self._impl.change_source(source=self._data)
@@ -208,41 +208,33 @@ class Tree(Widget):
         else:
             self._impl.collapse_node(node)
 
-    def append_column(self, heading: str, accessor: str | None = None) -> None:
+    def append_column(self, column: ColumnT[Value] | str) -> None:
         """Append a column to the end of the tree.
 
-        :param heading: The heading for the new column.
-        :param accessor: The accessor to use on the data source when populating
-            the tree. If not specified, an accessor will be derived from the
-            heading.
+        :param column: The new column, or a heading string for the new column.
         """
-        self.insert_column(len(self._columns), heading, accessor=accessor)
+        self.insert_column(len(self._columns), column)
 
     def insert_column(
         self,
-        index: int | str,
-        heading: str,
-        accessor: str | None = None,
+        index: int | ColumnT[Value],
+        column: ColumnT[Value] | str,
     ) -> None:
         """Insert an additional column into the tree.
 
-        :param index: The index at which to insert the column, or the accessor of the
-            column before which the column should be inserted.
-        :param heading: The heading for the new column. If the tree doesn't have
-            headings, the value will be ignored.
-        :param accessor: The accessor to use on the data source when populating the
-            tree. If not specified, an accessor will be derived from the heading. An
-            accessor *must* be specified if the tree doesn't have headings.
+        :param index: The index at which to insert the column, or the column before
+            which the new column should be inserted.
+        :param column: The new column, or a heading string for the new column.
         """
-        if self._show_headings:
-            column = AccessorColumn(heading, accessor)
-        elif accessor is not None:
-            column = AccessorColumn(None, accessor)
-        else:
-            raise ValueError("Must specify an accessor on a tree without headings")
+        if isinstance(column, str):
+            if not self._show_headings:
+                raise ValueError(
+                    "Must specify a column object on a tree without headings."
+                )
+            column = AccessorColumn(column)
 
-        if isinstance(index, str):
-            index = self.accessors.index(index)
+        if not isinstance(index, int):
+            index = self._columns.index(index)
         else:
             # Re-interpret negative indices, and clip indices outside valid range.
             if index < 0:
@@ -251,17 +243,15 @@ class Tree(Widget):
                 index = min(len(self._columns), index)
 
         self._columns.insert(index, column)
-        self._impl.insert_column(index, column.heading, column.accessor)
+        self._impl.insert_column(index, column)
 
-    def remove_column(self, column: int | str) -> None:
+    def remove_column(self, column: int | ColumnT[Value]) -> None:
         """Remove a tree column.
 
-        :param column: The index of the column to remove, or the accessor of the column
-            to remove.
+        :param column: The index of the column to remove, or the column to remove.
         """
-        if isinstance(column, str):
-            # Column is a string; use as-is
-            index = self.accessors.index(column)
+        if not isinstance(column, int):
+            index = self._columns.index(column)
         else:
             if column < 0:
                 index = len(self._columns) + column
@@ -273,17 +263,22 @@ class Tree(Widget):
         self._impl.remove_column(index)
 
     @property
+    def columns(self) -> list[ColumnT[Value]]:
+        """The columns for the tree (read-only)"""
+        return self._columns.copy()
+
+    @property
+    def show_headings(self) -> bool:
+        """Whether or not the table shows a header at the top (read-only)"""
+        return self._show_headings
+
+    @property
     def headings(self) -> list[str] | None:
         """The column headings for the tree (read-only)"""
         if not self._show_headings:
             return None
         else:
             return [column.heading for column in self._columns]
-
-    @property
-    def accessors(self) -> list[str]:
-        """The accessors used to populate the tree (read-only)"""
-        return [column.accessor for column in self._columns]
 
     @property
     def missing_value(self) -> str:

@@ -21,23 +21,24 @@ class ExamplesOverviewApp(toga.App):
         env = os.environ.copy()
         env["PYTHONPATH"] = row.path
 
-        subprocess.run([sys.executable, "-m", row.name], env=env)
+        subprocess.run([sys.executable, "-m", row.name], env=env, check=True)
 
     def open(self, widget, **kwargs):
         row = self.table.selection
 
-        if platform.system() == "Windows":
-            os.startfile(row.path)
-        elif platform.system() == "Darwin":
-            subprocess.run(["open", row.path])
-        else:
-            subprocess.run(["xdg-open", row.path])
+        match platform.system():
+            case "Windows":
+                os.startfile(row.path)
+            case "Darwin":
+                subprocess.run(["open", row.path], check=True)
+            case _:
+                subprocess.run(["xdg-open", row.path], check=True)
 
     def on_example_selected(self, widget):
         readme_path = widget.selection.path / "README.md"
 
         try:
-            with open(readme_path) as f:
+            with readme_path.open(encoding="utf-8") as f:
                 readme_text = f.read()
         except OSError:
             readme_text = "README could not be loaded"
@@ -74,7 +75,7 @@ class ExamplesOverviewApp(toga.App):
         self.examples.sort(key=lambda e: e["path"])
 
         self.table = toga.Table(
-            headings=["Name", "Path"],
+            columns=["Name", "Path"],
             data=self.examples,
             on_activate=self.run,
             on_select=self.on_example_selected,

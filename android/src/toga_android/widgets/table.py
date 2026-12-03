@@ -76,7 +76,7 @@ class Table(Widget):
         self.table_layout.removeAllViews()
 
         # StretchAllColumns mode causes a divide by zero error if there are no columns.
-        self.table_layout.setStretchAllColumns(bool(self.interface.accessors))
+        self.table_layout.setStretchAllColumns(bool(self.interface.columns))
 
         if source is not None:
             if self.interface._show_headings:
@@ -173,16 +173,16 @@ class Table(Widget):
         else:
             return selection[0]
 
-    def insert(self, index, item):
+    def source_insert(self, *, index, item):
         self.change_source(getattr(self.interface, "data", None))
 
-    def clear(self):
+    def source_clear(self):
         self.change_source(getattr(self.interface, "data", None))
 
-    def change(self, item):
+    def source_change(self, *, item):
         self.change_source(getattr(self.interface, "data", None))
 
-    def remove(self, index, item):
+    def source_remove(self, *, index, item):
         self.change_source(getattr(self.interface, "data", None))
 
     def scroll_to_row(self, index):
@@ -194,7 +194,7 @@ class Table(Widget):
             True,  # Immediate, not animated
         )
 
-    def insert_column(self, index, heading, accessor):
+    def insert_column(self, index, column):
         self.change_source(getattr(self.interface, "data", None))
 
     def remove_column(self, index):

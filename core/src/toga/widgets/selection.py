@@ -45,7 +45,8 @@ class Selection(Widget):
             `items` will be selected.
         :param on_change: Initial [`on_change`][toga.Selection.on_change] handler.
         :param enabled: Whether the user can interact with the widget.
-        :param kwargs: Initial style properties.
+        :param kwargs: Initial [Pack](/reference/api/style/pack.md) style properties.
+            These override matching properties on the `style` argument.
         """
 
         self._items: ListSourceT | ListSource
@@ -110,9 +111,9 @@ class Selection(Widget):
         self.on_change = None
 
         # Clear the widget, and insert all the data rows
-        self._impl.clear()
+        self._impl.source_clear()
         for index, item in enumerate(self.items):
-            self._impl.insert(index, item)
+            self._impl.source_insert(index=index, item=item)
 
         # Restore the original change handler and trigger it.
         self._on_change = orig_on_change

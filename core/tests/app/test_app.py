@@ -35,9 +35,14 @@ APP_METADATA = {
 
 async def test_unsupported_widget(app):
     """If a widget isn't implemented, the factory raises NotImplementedError."""
-    with pytest.raises(NotImplementedError) as exc:
+    with pytest.raises(
+        NotImplementedError,
+        match=(
+            r"The 'toga_dummy' backend for the toga_core interface doesn't "
+            r"implement NoSuchWidget"
+        ),
+    ):
         _ = app.factory.NoSuchWidget
-    assert "Toga's Dummy backend doesn't implement NoSuchWidget" in str(exc)
 
 
 @pytest.mark.parametrize(
@@ -481,6 +486,58 @@ async def test_change_invalid_creation_main_window():
         match=r"Invalid dummy main window value",
     ):
         BadMainWindowApp(formal_name="Test App", app_id="org.example.test")
+
+
+async def test_presentation_mode_multiple_windows_all_in_presentation():
+    """All windows should be in presentation mode, not just the last one
+    (issue #4233)."""
+    app = toga.App(formal_name="Test App", app_id="org.example.test")
+    window1 = toga.Window()
+    window1.content = toga.Box()
+    window2 = toga.Window()
+    window2.content = toga.Box()
+
+    app.enter_presentation_mode([window1, window2])
+
+    assert window1.state == WindowState.PRESENTATION
+    assert window2.state == WindowState.PRESENTATION
+
+
+async def test_presentation_mode_sequential_replaces_previous():
+    """Entering presentation mode while already in it exits the previous one first."""
+    app = toga.App(formal_name="Test App", app_id="org.example.test")
+    window1 = toga.Window()
+    window2 = toga.Window()
+
+    # Enter presentation with window1
+    app.enter_presentation_mode([window1])
+    assert window1.state == WindowState.PRESENTATION
+
+    # Enter presentation with window2 — window1 should exit
+    app.enter_presentation_mode([window2])
+    assert window1.state == WindowState.NORMAL
+    assert window2.state == WindowState.PRESENTATION
+
+
+async def test_exit_presentation_mode_recursion_guard():
+    """The recursion guard in exit_presentation_mode prevents infinite recursion."""
+    app = toga.App(formal_name="Test App", app_id="org.example.test")
+    window1 = toga.Window()
+
+    app.enter_presentation_mode([window1])
+    assert window1.state == WindowState.PRESENTATION
+
+    # Simulate the recursion scenario: set the flag as if we're already exiting,
+    # then call exit_presentation_mode — it should be a no-op.
+    app._impl._exiting_presentation = True
+    app.exit_presentation_mode()
+    # Window should still be in presentation since the exit was short-circuited
+    assert window1.state == WindowState.PRESENTATION
+    app._impl._exiting_presentation = False
+
+    # Now a real exit should work
+    app.exit_presentation_mode()
+    assert window1.state == WindowState.NORMAL
 
 
 @pytest.mark.parametrize(
@@ -982,219 +1039,3 @@ def test_dark_mode_state(app):
     """Dark mode settings can be read through the dark_mode property."""
     # The dummy backend is currently set to always be True
     assert app.dark_mode
-
-
-def test_deprecated_background_task(app):
-    """A background task can be queued using the deprecated API."""
-    canary = Mock()
-
-    async def background(app, **kwargs):
-        canary()
-
-    with pytest.warns(
-        DeprecationWarning, match="App.add_background_task is deprecated"
-    ):
-        app.add_background_task(background)
-
-    # Create an async task that we can use to start the event loop for a short time.
-    async def waiter():
-        await asyncio.sleep(0.1)
-
-    app.loop.run_until_complete(waiter())
-
-    # Once the loop has executed, the background task should have executed as well.
-    canary.assert_called_once()
-
-
-async def test_deprecated_full_screen():
-    """The app can be put into full screen mode using the deprecated API."""
-    app = toga.App(formal_name="Test App", app_id="org.example.test")
-    app.main_window.content = toga.Box()
-    window1 = toga.Window(content=toga.Box())
-    window2 = toga.Window(content=toga.Box())
-
-    is_full_screen_warning = (
-        r"`App.is_full_screen` is deprecated. Use `App.in_presentation_mode` instead."
-    )
-    set_full_screen_warning = (
-        r"`App.set_full_screen\(\)` is deprecated. "
-        r"Use `App.enter_presentation_mode\(\)` instead."
-    )
-    exit_full_screen_warning = (
-        r"`App.exit_full_screen\(\)` is deprecated. "
-        r"Use `App.exit_presentation_mode\(\)` instead."
-    )
-
-    with pytest.warns(
-        DeprecationWarning,
-        match=is_full_screen_warning,
-    ):
-        assert not app.is_full_screen
-
-    # If we're not full screen, exiting full screen is a no-op
-    with pytest.warns(
-        DeprecationWarning,
-        match=exit_full_screen_warning,
-    ):
-        app.exit_full_screen()
-    with pytest.warns(
-        DeprecationWarning,
-        match=is_full_screen_warning,
-    ):
-        assert not app.is_full_screen
-    assert_action_not_performed(
-        app.main_window,
-        "set window state to WindowState.NORMAL",
-    )
-
-    # Trying to enter full screen with no windows is a no-op
-    with pytest.warns(
-        DeprecationWarning,
-        match=set_full_screen_warning,
-    ):
-        app.set_full_screen()
-
-    with pytest.warns(
-        DeprecationWarning,
-        match=is_full_screen_warning,
-    ):
-        assert not app.is_full_screen
-    assert_action_not_performed(
-        app.main_window,
-        "set window state to WindowState.PRESENTATION",
-    )
-
-    # Enter full screen with 2 windows
-    with pytest.warns(
-        DeprecationWarning,
-        match=set_full_screen_warning,
-    ):
-        app.set_full_screen(window2, app.main_window)
-    with pytest.warns(
-        DeprecationWarning,
-        match=is_full_screen_warning,
-    ):
-        assert app.is_full_screen
-    assert_action_performed_with(
-        window2,
-        "set window state to WindowState.PRESENTATION",
-        state=WindowState.PRESENTATION,
-    )
-    assert_action_performed_with(
-        app.main_window,
-        "set window state to WindowState.PRESENTATION",
-        state=WindowState.PRESENTATION,
-    )
-
-    # Change the screens that are full screen
-    with pytest.warns(
-        DeprecationWarning,
-        match=set_full_screen_warning,
-    ):
-        app.set_full_screen(app.main_window, window1)
-    with pytest.warns(
-        DeprecationWarning,
-        match=is_full_screen_warning,
-    ):
-        assert app.is_full_screen
-    assert_action_performed_with(
-        app.main_window,
-        "set window state to WindowState.PRESENTATION",
-        state=WindowState.PRESENTATION,
-    )
-    assert_action_performed_with(
-        window1,
-        "set window state to WindowState.PRESENTATION",
-        state=WindowState.PRESENTATION,
-    )
-    assert_action_performed_with(
-        window2,
-        "set window state to WindowState.NORMAL",
-        state=WindowState.NORMAL,
-    )
-    # Exit full screen mode
-    with pytest.warns(
-        DeprecationWarning,
-        match=exit_full_screen_warning,
-    ):
-        app.exit_full_screen()
-    with pytest.warns(
-        DeprecationWarning,
-        match=is_full_screen_warning,
-    ):
-        assert not app.is_full_screen
-    assert_action_performed_with(
-        app.main_window,
-        "set window state to WindowState.NORMAL",
-        state=WindowState.NORMAL,
-    )
-    assert_action_performed_with(
-        window1,
-        "set window state to WindowState.NORMAL",
-        state=WindowState.NORMAL,
-    )
-
-
-async def test_deprecated_set_empty_full_screen_window_list():
-    """Setting the full screen window list to [] is an explicit exit."""
-    app = toga.App(formal_name="Test App", app_id="org.example.test")
-    app.main_window.content = toga.Box()
-    window1 = toga.Window(content=toga.Box())
-    window2 = toga.Window(content=toga.Box())
-
-    is_full_screen_warning = (
-        r"`App.is_full_screen` is deprecated. Use `App.in_presentation_mode` instead."
-    )
-    set_full_screen_warning = (
-        r"`App.set_full_screen\(\)` is deprecated. "
-        r"Use `App.enter_presentation_mode\(\)` instead."
-    )
-
-    with pytest.warns(
-        DeprecationWarning,
-        match=is_full_screen_warning,
-    ):
-        assert not app.is_full_screen
-
-    # Change the screens that are full screen
-    with pytest.warns(
-        DeprecationWarning,
-        match=set_full_screen_warning,
-    ):
-        app.set_full_screen(window1, window2)
-    with pytest.warns(
-        DeprecationWarning,
-        match=is_full_screen_warning,
-    ):
-        assert app.is_full_screen
-    assert_action_performed_with(
-        window1,
-        "set window state to WindowState.PRESENTATION",
-        state=WindowState.PRESENTATION,
-    )
-    assert_action_performed_with(
-        window2,
-        "set window state to WindowState.PRESENTATION",
-        state=WindowState.PRESENTATION,
-    )
-    # Exit full screen mode by setting no windows full screen
-    with pytest.warns(
-        DeprecationWarning,
-        match=set_full_screen_warning,
-    ):
-        app.set_full_screen()
-    with pytest.warns(
-        DeprecationWarning,
-        match=is_full_screen_warning,
-    ):
-        assert not app.is_full_screen
-    assert_action_performed_with(
-        window1,
-        "set window state to WindowState.NORMAL",
-        state=WindowState.NORMAL,
-    )
-    assert_action_performed_with(
-        window2,
-        "set window state to WindowState.NORMAL",
-        state=WindowState.NORMAL,
-    )

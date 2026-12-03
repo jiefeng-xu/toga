@@ -2,6 +2,7 @@ from rubicon.objc import SEL, objc_method, objc_property
 from travertino.size import at_least
 
 from toga_cocoa.libs import (
+    NSFocusRingType,
     NSIndexSet,
     NSMenu,
     NSTableColumn,
@@ -144,6 +145,7 @@ class DetailedList(Widget):
         self.native_detailedlist.columnAutoresizingStyle = (
             NSTableViewColumnAutoresizingStyle.Uniform
         )
+        self.native_detailedlist.focusRingType = NSFocusRingType.None_
         self.native_detailedlist.allowsMultipleSelection = False
 
         # Disable all actions by default.
@@ -176,20 +178,20 @@ class DetailedList(Widget):
     def change_source(self, source):
         self.native_detailedlist.reloadData()
 
-    def insert(self, index, item):
+    def source_insert(self, *, index, item):
         self.native_detailedlist.reloadData()
 
-    def change(self, item):
+    def source_change(self, *, item):
         self.native_detailedlist.reloadData()
 
-    def remove(self, index, item):
+    def source_remove(self, *, index, item):
         self.native_detailedlist.reloadData()
 
         # After deletion, the selection changes, but Cocoa doesn't send
         # a tableViewSelectionDidChange: message.
         self.interface.on_select()
 
-    def clear(self):
+    def source_clear(self):
         self.native_detailedlist.reloadData()
 
     def set_refresh_enabled(self, enabled):

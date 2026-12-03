@@ -3,11 +3,20 @@ import os
 import re
 import shutil
 from importlib import import_module
+from pathlib import Path
 
 import pytest
 from PIL import Image as PIL_Image, ImageDraw as PIL_ImageDraw
 
 import toga
+
+from .conftest import skip_on_backends
+
+skip_on_backends(
+    "toga_textual",
+    reason="Images are not implemented on Textual.",
+    allow_module_level=True,
+)
 
 
 def image_probe(app, image):
@@ -15,7 +24,7 @@ def image_probe(app, image):
     return module.ImageProbe(app, image)
 
 
-def is_open(path: str):
+def is_open(path: Path):
     """Test if any process currently has an open handle for a file with absolute path.
 
     psutil is cross-platform for desktop, but it's not available on iOS, and this method
@@ -31,7 +40,7 @@ def is_open(path: str):
             continue
 
         # Each "file" is a named tuple
-        if any(file.path == path for file in open_files):
+        if any(file.path == str(path) for file in open_files):
             return True
 
     return False
@@ -49,11 +58,11 @@ async def test_closed_file_handle(app, app_probe):
     if not app_probe.supports_psutil:
         pytest.skip("Platform doesn't support psutil-based open file detection.")
 
-    path = str(app.paths.app / "resources/sample.png")
+    path = app.paths.app / "resources/sample.png"
 
     # Confirm that testing file status works.
     assert not is_open(path)
-    with open(path):  # noqa: ASYNC230
+    with path.open("rb"):
         assert is_open(path)
     assert not is_open(path)
 
@@ -133,9 +142,11 @@ async def test_bad_image_data(app):
         toga.Image(b"Not an image")
 
 
-async def test_save(app):
+@pytest.mark.parametrize("mode", ["RGB", "RGBA"])
+async def test_save(app, mode):
     """An image can be saved."""
-    orig_image = toga.Image("resources/sample.png")
+    with PIL_Image.open(app.paths.app / "resources/sample.png") as source:
+        orig_image = toga.Image(source.convert(mode))
     probe = image_probe(app, orig_image)
     assert orig_image.width == 144
     assert orig_image.height == 72

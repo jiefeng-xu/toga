@@ -143,8 +143,9 @@ class TogaTree(NSOutlineView):
     # target methods
     @objc_method
     def onDoubleClick_(self, sender) -> None:
-        node = self.itemAtRow(self.clickedRow).attrs["node"]
-        self.interface.on_activate(node=node)
+        if self.clickedRow >= 0:
+            node = self.itemAtRow(self.clickedRow).attrs["node"]
+            self.interface.on_activate(node=node)
 
 
 class Tree(Widget):
@@ -191,7 +192,7 @@ class Tree(Widget):
     def change_source(self, source):
         self.native_tree.reloadData()
 
-    def insert(self, index, item, parent=None):
+    def source_insert(self, *, index, item, parent=None):
         index_set = NSIndexSet.indexSetWithIndex(index)
         self.native_tree.insertItemsAtIndexes(
             index_set,
@@ -199,10 +200,10 @@ class Tree(Widget):
             withAnimation=NSTableViewAnimation.SlideDown.value,
         )
 
-    def change(self, item):
+    def source_change(self, *, item):
         self.native_tree.reloadItem(node_impl(item))
 
-    def remove(self, index, item, parent=None):
+    def source_remove(self, *, index, item, parent=None):
         try:
             index = self.native_tree.childIndexForItem(item._impl)
             index_set = NSIndexSet.indexSetWithIndex(index)
@@ -215,7 +216,7 @@ class Tree(Widget):
         except AttributeError:
             pass
 
-    def clear(self):
+    def source_clear(self):
         self.native_tree.reloadData()
 
     def get_selection(self):
@@ -264,8 +265,8 @@ class Tree(Widget):
             self.native_tree.moveColumn(len(self.columns) - 1, toColumn=index)
         column.headerCell.stringValue = toga_column.heading
 
-    def insert_column(self, index, heading, accessor):
-        self._insert_column(index, self.interface._columns[index])
+    def insert_column(self, index, column):
+        self._insert_column(index, column)
         self.native_tree.sizeToFit()
 
     def remove_column(self, index):

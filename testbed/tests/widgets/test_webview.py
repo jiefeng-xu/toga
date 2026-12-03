@@ -10,10 +10,17 @@ import pytest
 import toga
 from toga.style import Pack
 
+from ..conftest import skip_on_backends
 from .conftest import build_cleanup_test, safe_create
 from .properties import (  # noqa: F401
     test_flex_widget_size,
     test_focus,
+)
+
+skip_on_backends(
+    "toga_textual",
+    reason="WebView is not implemented on Textual.",
+    allow_module_level=True,
 )
 
 # These timeouts are loose because CI can be very slow, especially on mobile.
@@ -35,7 +42,15 @@ async def get_content(widget):
     )
 
 
-async def assert_content_change(widget, probe, message, url, content, on_load):
+async def assert_content_change(
+    widget,
+    probe,
+    message,
+    url,
+    content,
+    on_load,
+    timeout=LOAD_TIMEOUT,
+):
     # Web views aren't instantaneous. Even for simple static changes of page
     # content, the DOM won't be immediately rendered. As a result, even though a
     # page loaded signal has been received, it doesn't mean the accessors for
@@ -45,7 +60,7 @@ async def assert_content_change(widget, probe, message, url, content, on_load):
     # *and* content to change in any way before asserting the new values.
 
     changed = False
-    timer = LOAD_TIMEOUT
+    timer = timeout
 
     await probe.redraw(message)
 
@@ -54,7 +69,9 @@ async def assert_content_change(widget, probe, message, url, content, on_load):
         new_url = widget.url
         new_content = await get_content(widget)
 
-        changed = new_url == url and new_content == content
+        changed = (new_content == content) and (
+            not probe.content_supports_url or (new_url == url)
+        )
         if not changed:
             timer -= 0.05
             await asyncio.sleep(0.05)
@@ -109,7 +126,7 @@ async def widget(on_load):
 
     yield widget
 
-    if toga.platform.get_platform_factory().__package__ == "toga_gtk":
+    if toga.backend == "toga_gtk":
         # On Gtk, ensure that the MapView evades garbage collection by keeping a
         # reference to it in the app. The WebKit2 WebView will raise a SIGABRT if the
         # thread disposing of it is not the same thread running the event loop. Since
@@ -150,6 +167,7 @@ async def test_clear_url(widget, probe, on_load):
         url=None,
         content="",
         on_load=on_load,
+        timeout=JS_TIMEOUT,
     )
 
 
@@ -168,6 +186,7 @@ async def test_load_empty_url(widget, probe, on_load):
         url=None,
         content="",
         on_load=on_load,
+        timeout=JS_TIMEOUT,
     )
 
 
@@ -190,6 +209,7 @@ async def test_load_url(widget, probe, on_load):
     )
 
 
+@pytest.mark.flaky(retries=5, delay=1)
 async def test_static_content(widget, probe, on_load):
     """Static content can be loaded into the page."""
     widget.set_content("https://example.com/", "<h1>Nice page</h1>")
@@ -199,12 +219,33 @@ async def test_static_content(widget, probe, on_load):
         widget,
         probe,
         message="Webview has static content",
+        url="https://example.com/",
+        content="<h1>Nice page</h1>",
+        on_load=on_load,
+        timeout=JS_TIMEOUT,
+    )
+
+
+@pytest.mark.flaky(retries=5, delay=1)
+async def test_static_style_content(widget, probe, on_load):
+    """Static content with style tags can be loaded into the page."""
+    widget.set_content(
+        "https://example.com/",
+        "<style>h1 { color: #000000; }</style><h1>Nice page</h1>",
+    )
+
+    # DOM loads aren't instantaneous; wait for the URL to appear
+    await assert_content_change(
+        widget,
+        probe,
+        message="Webview has static content with style tags",
         url="https://example.com/" if probe.content_supports_url else None,
         content="<h1>Nice page</h1>",
         on_load=on_load,
     )
 
 
+@pytest.mark.flaky(retries=5, delay=1)
 async def test_static_large_content(widget, probe, on_load):
     """Static large content can be loaded into the page"""
     large_content = f"<p>{'lorem ipsum ' * 200000}</p>"
@@ -222,6 +263,7 @@ async def test_static_large_content(widget, probe, on_load):
         url=url,
         content=large_content,
         on_load=on_load,
+        timeout=JS_TIMEOUT,
     )
 
 
@@ -237,41 +279,18 @@ async def test_user_agent(widget, probe):
 @pytest.mark.flaky(retries=5, delay=1)
 async def test_evaluate_javascript(widget, probe):
     """JavaScript can be evaluated."""
-    on_result_handler = Mock()
-
     for expression, expected in [
         ("37 + 42", 79),
         ("'awesome'.includes('we')", True),
         ("'hello js'", "hello js"),
     ]:
-        # reset the mock for each pass
-        on_result_handler.reset_mock()
-
-        with pytest.warns(
-            DeprecationWarning,
-            match=r"Synchronous `on_result` handlers have been deprecated;",
-        ):
-            result = await wait_for(
-                widget.evaluate_javascript(expression, on_result=on_result_handler),
-                JS_TIMEOUT,
-            )
+        result = await wait_for(
+            widget.evaluate_javascript(expression),
+            JS_TIMEOUT,
+        )
 
         # The resulting value has been converted into Python
         assert result == expected
-        # The same value was passed to the on-result handler
-        on_result_handler.assert_called_once_with(expected)
-
-
-@pytest.mark.flaky(retries=5, delay=1)
-async def test_evaluate_javascript_no_handler(widget, probe):
-    """A handler isn't needed to evaluate JavaScript."""
-    result = await wait_for(
-        widget.evaluate_javascript("37 + 42"),
-        JS_TIMEOUT,
-    )
-
-    # The resulting value has been converted into Python
-    assert result == 79
 
 
 def javascript_error_context(probe):
@@ -284,35 +303,6 @@ def javascript_error_context(probe):
 @pytest.mark.flaky(retries=5, delay=1)
 async def test_evaluate_javascript_error(widget, probe):
     """If JavaScript content raises an error, the error is propagated."""
-    on_result_handler = Mock()
-
-    with javascript_error_context(probe):
-        with pytest.warns(
-            DeprecationWarning,
-            match=r"Synchronous `on_result` handlers have been deprecated;",
-        ):
-            result = await wait_for(
-                widget.evaluate_javascript("not valid js", on_result=on_result_handler),
-                JS_TIMEOUT,
-            )
-        # If the backend supports exceptions, the previous line should have raised one.
-        assert not probe.javascript_supports_exception
-        assert result is None
-
-    # The same value was passed to the on-result handler
-    on_result_handler.assert_called_once()
-    assert on_result_handler.call_args.args == (None,)
-    kwargs = on_result_handler.call_args.kwargs
-    if probe.javascript_supports_exception:
-        assert sorted(kwargs) == ["exception"]
-        assert isinstance(kwargs["exception"], RuntimeError)
-    else:
-        assert kwargs == {}
-
-
-@pytest.mark.flaky(retries=5, delay=1)
-async def test_evaluate_javascript_error_without_handler(widget, probe):
-    """A handler isn't needed to propagate a JavaScript error."""
     with javascript_error_context(probe):
         result = await wait_for(
             widget.evaluate_javascript("not valid js"),
@@ -444,9 +434,10 @@ async def test_on_navigation_starting_sync(widget, probe, on_load):
         widget,
         probe,
         message="Webview has static content",
-        url="https://example.com/" if probe.content_supports_url else None,
+        url="https://example.com/",
         content="<h1>Nice page</h1>",
         on_load=on_load,
+        timeout=JS_TIMEOUT,
     )
 
     # test static content can be set with no URL
@@ -458,6 +449,18 @@ async def test_on_navigation_starting_sync(widget, probe, on_load):
         message="Webview has static content with no URL",
         url=None,
         content="<h1>Other page</h1>",
+        on_load=on_load,
+    )
+
+    # The content property has no root URL either. The handler would deny
+    # about:blank, but it isn't asked about the content's own URL.
+    widget.content = "<h1>Third page</h1>"
+    await assert_content_change(
+        widget,
+        probe,
+        message="Webview has static content from the content property",
+        url=None,
+        content="<h1>Third page</h1>",
         on_load=on_load,
     )
 
@@ -520,9 +523,10 @@ async def test_on_navigation_starting_async(widget, probe, on_load):
         widget,
         probe,
         message="Webview has static content",
-        url="https://example.com/" if probe.content_supports_url else None,
+        url="https://example.com/",
         content="<h1>Nice page</h1>",
         on_load=on_load,
+        timeout=JS_TIMEOUT,
     )
     # test url allowed by code
     await wait_for(

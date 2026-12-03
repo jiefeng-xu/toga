@@ -2,14 +2,13 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
-from dataclasses import InitVar, dataclass, fields, is_dataclass
+from dataclasses import KW_ONLY, dataclass, fields, is_dataclass
 from enum import Enum
 from math import pi
 from typing import TYPE_CHECKING, Any
-from warnings import filterwarnings, warn
 
 from toga.colors import Color
-from toga.constants import Baseline, FillRule
+from toga.constants import Baseline
 from toga.fonts import (
     SYSTEM,
     SYSTEM_DEFAULT_FONT_SIZE,
@@ -22,78 +21,29 @@ from .geometry import CornerRadiusT
 if TYPE_CHECKING:
     from toga.colors import ColorT
 
-# Make sure deprecation warnings are shown by default
-filterwarnings("default", category=DeprecationWarning)
-
-######################################################################
-# 03-2025: Backwards compatibility for Toga <= 0.5.1
-######################################################################
-
-
-def _determine_counterclockwise(anticlockwise, counterclockwise):
-    num_supplied = sum(value is not None for value in [anticlockwise, counterclockwise])
-    if num_supplied == 0:
-        return False
-    if num_supplied == 1:
-        if anticlockwise is not None:
-            warn(
-                "Parameter 'anticlockwise' is deprecated. Use 'counterclockwise' "
-                "instead.",
-                DeprecationWarning,
-                stacklevel=3,
-            )
-            return anticlockwise
-
-        return counterclockwise
-
-    raise TypeError("Received both 'anticlockwise' and 'counterclockwise' arguments")
-
-
-######################################################################
-# End backwards compatibility
-######################################################################
-
 
 class DrawingAction(ABC):
-    """A drawing operation in a [`State`][toga.widgets.canvas.State].
+    """A [`Canvas`][toga.Canvas] drawing operation.
 
-    Every state drawing method creates a `DrawingAction`, adds it to the state,
-    and returns it. Each argument passed to the method becomes a property of the
-    `DrawingAction`, which can be modified as shown in the [Usage][] section.
+    Every canvas drawing method creates a `DrawingAction`, adds it to the currently
+    active state, and returns it. Each argument passed to the method becomes a property
+    of the `DrawingAction`, which can be modified as shown in
+    [Modifying attributes of Drawing actions][].
 
-    `DrawingActions` can also be created manually, then added to a state using the
-    [`append()`][toga.widgets.canvas.State.append] or
-    [`insert()`][toga.widgets.canvas.State.append] methods. Their constructors take
-    the same arguments as the corresponding [`State`][toga.widgets.canvas.State]
-    method, and their classes have the same names, but capitalized:
-
-    * [`toga.widgets.canvas.Arc`][toga.widgets.canvas.State.arc]
-    * [`toga.widgets.canvas.BeginPath`][toga.widgets.canvas.State.begin_path]
-    * [`toga.widgets.canvas.BezierCurveTo`][toga.widgets.canvas.State.bezier_curve_to]
-    * [`toga.widgets.canvas.ClosePath`][toga.widgets.canvas.State.close_path]
-    * [`toga.widgets.canvas.Ellipse`][toga.widgets.canvas.State.ellipse]
-    * [`toga.widgets.canvas.Fill`][toga.widgets.canvas.State.fill]
-    * [`toga.widgets.canvas.LineTo`][toga.widgets.canvas.State.line_to]
-    * [`toga.widgets.canvas.MoveTo`][toga.widgets.canvas.State.move_to]
-    * [`toga.widgets.canvas.QuadraticCurveTo`][toga.widgets.canvas.State.quadratic_curve_to]
-    * [`toga.widgets.canvas.Rect`][toga.widgets.canvas.State.rect]
-    * [`toga.widgets.canvas.ResetTransform`][toga.widgets.canvas.State.reset_transform]
-    * [`toga.widgets.canvas.Rotate`][toga.widgets.canvas.State.rotate]
-    * [`toga.widgets.canvas.Scale`][toga.widgets.canvas.State.scale]
-    * [`toga.widgets.canvas.Stroke`][toga.widgets.canvas.State.stroke]
-    * [`toga.widgets.canvas.Translate`][toga.widgets.canvas.State.translate]
-    * [`toga.widgets.canvas.WriteText`][toga.widgets.canvas.State.write_text]
-    """  # noqa: E501
-
-    # Disable the line-too-long check as there is no way to properly render the list
-    # above with any given list item on multiple lines; an undesired space is added if
-    # the link content is split on two lines.
+    A `DrawingAction` can also be
+    [created manually][creating-and-adding-new-drawing-actions]. Their constructors take
+    the same arguments as the corresponding [`Canvas`][toga.Canvas] drawing method, and
+    their classes have the same names, but capitalized.
+    """
 
     def __repr__(self) -> str:
         if is_dataclass(self):
             str_fields = []
             for field in fields(self):
                 match value := getattr(self, field.name):
+                    case None:
+                        # Leave None (unset attributes) out of the repr
+                        continue
                     case float():
                         str_value = f"{value:.3f}"
                     case Enum():
@@ -113,68 +63,135 @@ class DrawingAction(ABC):
     def _draw(self, context: Any) -> None:
         """Called by parent state to execute this drawing action."""
 
+    def __contains__(self, other: DrawingAction):
+        return hasattr(self, "drawing_actions") and any(
+            action is other or other in action for action in self.drawing_actions
+        )
+
+
+NOT_PROVIDED = object()
+
 
 class color_property:
+    def __init__(self, aliased=False):
+        self.aliased = aliased
+
+    def __set_name__(self, action_class, name):
+        self.name = name
+
     def __get__(self, action, action_class=None):
         if action is None:
             return self
 
-        return action._color
+        return action._color if self.aliased else getattr(action, f"_{self.name}")
 
     def __set__(self, action, value):
-        if value is self or value is None:
-            # value is self when no argument is supplied in the dataclass constructor;
-            # this is how we define a default value for the hidden attribute.
-            value = None
-        else:
+        if value not in {None, NOT_PROVIDED, self}:
             value = Color.parse(value)
 
-        action._color = value
+        if self.aliased:
+            action._color = value
+        else:
+            value = None if value is self else value
+            setattr(action, f"_{self.name}", value)
+
+
+###########################################################################
+# State management
+###########################################################################
+
+
+class Save(DrawingAction):
+    """The [`DrawingAction`][toga.widgets.canvas.DrawingAction] representing the
+    [save()][toga.Canvas.save] method.
+    """
+
+    def _draw(self, context: Any) -> None:
+        context.save()
+
+
+class Restore(DrawingAction):
+    """The [`DrawingAction`][toga.widgets.canvas.DrawingAction] representing the
+    [restore()][toga.Canvas.restore] method.
+    """
+
+    def _draw(self, context: Any) -> None:
+        context.restore()
+
+
+###########################################################################
+# Attribute setting
+###########################################################################
+
+
+@dataclass(repr=False)
+class SetFillStyle(DrawingAction):
+    """The [`DrawingAction`][toga.widgets.canvas.DrawingAction] representing assigning
+    to the [fill_style][toga.Canvas.fill_style] context attribute.
+    """
+
+    fill_style: ColorT = color_property()
+
+    def _draw(self, context: Any) -> None:
+        context.set_fill_style(self.fill_style)
+
+
+@dataclass(repr=False)
+class SetStrokeStyle(DrawingAction):
+    """The [`DrawingAction`][toga.widgets.canvas.DrawingAction] representing assigning
+    to the [stroke_style][toga.Canvas.stroke_style] context attribute.
+    """
+
+    stroke_style: ColorT = color_property()
+
+    def _draw(self, context: Any) -> None:
+        context.set_stroke_style(self.stroke_style)
+
+
+@dataclass(repr=False)
+class SetLineDash(DrawingAction):
+    """The [`DrawingAction`][toga.widgets.canvas.DrawingAction] representing assigning
+    to the [line_dash][toga.Canvas.line_dash] context attribute.
+    """
+
+    line_dash: list[float]
+
+    def _draw(self, context: Any) -> None:
+        context.set_line_dash(self.line_dash)
+
+
+@dataclass(repr=False)
+class SetLineWidth(DrawingAction):
+    """The [`DrawingAction`][toga.widgets.canvas.DrawingAction] representing assigning
+    to the [line_width][toga.Canvas.line_width] context attribute.
+    """
+
+    line_width: float
+
+    def _draw(self, context: Any) -> None:
+        context.set_line_width(self.line_width)
+
+
+###########################################################################
+# Path manipulation
+###########################################################################
 
 
 class BeginPath(DrawingAction):
+    """The [`DrawingAction`][toga.widgets.canvas.DrawingAction] representing the
+    [begin_path()][toga.Canvas.begin_path] method.
+    """
+
     def _draw(self, context: Any) -> None:
         context.begin_path()
 
 
-class ClosePath(DrawingAction):
-    def _draw(self, context: Any) -> None:
-        context.close_path()
-
-
-@dataclass(repr=False)
-class Fill(DrawingAction):
-    color: ColorT | None = color_property()
-    fill_rule: FillRule = FillRule.NONZERO
-
-    def _draw(self, context: Any) -> None:
-        context.save()
-        if self.color is not None:
-            context.set_fill_style(self.color)
-        context.fill(self.fill_rule)
-        context.restore()
-
-
-@dataclass(repr=False)
-class Stroke(DrawingAction):
-    color: ColorT | None = color_property()
-    line_width: float | None = None
-    line_dash: list[float] | None = None
-
-    def _draw(self, context: Any) -> None:
-        context.save()
-        if self.color is not None:
-            context.set_stroke_style(self.color)
-        if self.line_width is not None:
-            context.set_line_width(self.line_width)
-        if self.line_dash is not None:
-            context.set_line_dash(self.line_dash)
-        context.stroke()
-        context.restore()
-
-
 @dataclass(repr=False)
 class MoveTo(DrawingAction):
+    """The [`DrawingAction`][toga.widgets.canvas.DrawingAction] representing the
+    [move_to()][toga.Canvas.move_to] method.
+    """
+
     x: float
     y: float
 
@@ -184,6 +201,10 @@ class MoveTo(DrawingAction):
 
 @dataclass(repr=False)
 class LineTo(DrawingAction):
+    """The [`DrawingAction`][toga.widgets.canvas.DrawingAction] representing the
+    [line_to()][toga.Canvas.line_to] method.
+    """
+
     x: float
     y: float
 
@@ -193,6 +214,10 @@ class LineTo(DrawingAction):
 
 @dataclass(repr=False)
 class BezierCurveTo(DrawingAction):
+    """The [`DrawingAction`][toga.widgets.canvas.DrawingAction] representing the
+    [bezier_curve_to()][toga.Canvas.bezier_curve_to] method.
+    """
+
     cp1x: float
     cp1y: float
     cp2x: float
@@ -208,6 +233,10 @@ class BezierCurveTo(DrawingAction):
 
 @dataclass(repr=False)
 class QuadraticCurveTo(DrawingAction):
+    """The [`DrawingAction`][toga.widgets.canvas.DrawingAction] representing the
+    [quadratic_curve_to()][toga.Canvas.quadratic_curve_to] method.
+    """
+
     cpx: float
     cpy: float
     x: float
@@ -219,26 +248,16 @@ class QuadraticCurveTo(DrawingAction):
 
 @dataclass(repr=False)
 class Arc(DrawingAction):
+    """The [`DrawingAction`][toga.widgets.canvas.DrawingAction] representing the
+    [arc()][toga.Canvas.arc] method.
+    """
+
     x: float
     y: float
     radius: float
     startangle: float = 0.0
     endangle: float = 2 * pi
-    counterclockwise: bool | None = None
-    anticlockwise: InitVar[bool | None] = None  # DEPRECATED
-
-    ######################################################################
-    # 03-2025: Backwards compatibility for Toga <= 0.5.1
-    ######################################################################
-
-    def __post_init__(self, anticlockwise):
-        self.counterclockwise = _determine_counterclockwise(
-            anticlockwise, self.counterclockwise
-        )
-
-    ######################################################################
-    # End backwards compatibility
-    ######################################################################
+    counterclockwise: bool = False
 
     def _draw(self, context: Any) -> None:
         context.arc(
@@ -253,6 +272,10 @@ class Arc(DrawingAction):
 
 @dataclass(repr=False)
 class Ellipse(DrawingAction):
+    """The [`DrawingAction`][toga.widgets.canvas.DrawingAction] representing the
+    [ellipse()][toga.Canvas.ellipse] method.
+    """
+
     x: float
     y: float
     radiusx: float
@@ -260,22 +283,7 @@ class Ellipse(DrawingAction):
     rotation: float = 0.0
     startangle: float = 0.0
     endangle: float = 2 * pi
-    counterclockwise: bool | None = None
-    anticlockwise: InitVar[bool | None] = None  # DEPRECATED
-
-    ######################################################################
-    # 03-2025: Backwards compatibility for Toga <= 0.5.1
-    ######################################################################
-
-    def __post_init__(self, anticlockwise):
-        self.counterclockwise = _determine_counterclockwise(
-            anticlockwise,
-            self.counterclockwise,
-        )
-
-    ######################################################################
-    # End backwards compatibility
-    ######################################################################
+    counterclockwise: bool = False
 
     def _draw(self, context: Any) -> None:
         context.ellipse(
@@ -292,6 +300,10 @@ class Ellipse(DrawingAction):
 
 @dataclass(repr=False)
 class Rect(DrawingAction):
+    """The [`DrawingAction`][toga.widgets.canvas.DrawingAction] representing the
+    [rect()][toga.Canvas.rect] method.
+    """
+
     x: float
     y: float
     width: float
@@ -303,6 +315,10 @@ class Rect(DrawingAction):
 
 @dataclass(repr=False)
 class RoundRect(DrawingAction):
+    """The [`DrawingAction`][toga.widgets.canvas.DrawingAction] representing the
+    [round_rect()][toga.Canvas.round_rect] method.
+    """
+
     x: float
     y: float
     width: float
@@ -313,17 +329,28 @@ class RoundRect(DrawingAction):
         context.round_rect(self.x, self.y, self.width, self.height, self.radii)
 
 
+###########################################################################
+# Text drawing
+###########################################################################
+
+
 @dataclass(repr=False)
-class WriteText(DrawingAction):
+class FillText(DrawingAction):
+    """The [`DrawingAction`][toga.widgets.canvas.DrawingAction] representing the
+    [fill_text()][toga.Canvas.fill_text] method.
+    """
+
     text: str
     x: float = 0.0
     y: float = 0.0
+    # TODO: add optional max_width parameter
+    _: KW_ONLY
     font: Font | None = None
     baseline: Baseline = Baseline.ALPHABETIC
     line_height: float | None = None
 
     def _draw(self, context: Any) -> None:
-        context.write_text(
+        context.fill_text(
             str(self.text),
             self.x,
             self.y,
@@ -338,7 +365,46 @@ class WriteText(DrawingAction):
 
 
 @dataclass(repr=False)
+class StrokeText(DrawingAction):
+    """The [`DrawingAction`][toga.widgets.canvas.DrawingAction] representing the
+    [stroke_text()][toga.Canvas.stroke_text] method.
+    """
+
+    text: str
+    x: float = 0.0
+    y: float = 0.0
+    # TODO: add optional max_width parameter
+    _: KW_ONLY
+    font: Font | None = None
+    baseline: Baseline = Baseline.ALPHABETIC
+    line_height: float | None = None
+
+    def _draw(self, context: Any) -> None:
+        context.stroke_text(
+            str(self.text),
+            self.x,
+            self.y,
+            (
+                self.font._impl
+                if self.font is not None
+                else Font(family=SYSTEM, size=SYSTEM_DEFAULT_FONT_SIZE)._impl
+            ),
+            self.baseline,
+            self.line_height,
+        )
+
+
+###########################################################################
+# Bitmap drawing
+###########################################################################
+
+
+@dataclass(repr=False)
 class DrawImage(DrawingAction):
+    """The [`DrawingAction`][toga.widgets.canvas.DrawingAction] representing the
+    [draw_image()][toga.Canvas.draw_image] method.
+    """
+
     image: Image
     x: float = 0.0
     y: float = 0.0
@@ -355,32 +421,15 @@ class DrawImage(DrawingAction):
         )
 
 
-@dataclass(repr=False)
-class Rotate(DrawingAction):
-    radians: float
-
-    def _draw(self, context: Any) -> None:
-        context.rotate(self.radians)
-
-
-@dataclass(repr=False)
-class Scale(DrawingAction):
-    sx: float
-    sy: float
-
-    def _draw(self, context: Any) -> None:
-        context.scale(self.sx, self.sy)
-
-
-@dataclass(repr=False)
-class Translate(DrawingAction):
-    tx: float
-    ty: float
-
-    def _draw(self, context: Any) -> None:
-        context.translate(self.tx, self.ty)
+###########################################################################
+# Transformations
+###########################################################################
 
 
 class ResetTransform(DrawingAction):
+    """The [`DrawingAction`][toga.widgets.canvas.DrawingAction] representing the
+    [reset_transform()][toga.Canvas.reset_transform] method.
+    """
+
     def _draw(self, context: Any) -> None:
         context.reset_transform()

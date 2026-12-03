@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Any
 
 from toga.constants import FlashMode
 from toga.handlers import AsyncResult, PermissionResult
-from toga.platform import get_platform_factory
+from toga.platform import get_factory
 
 if TYPE_CHECKING:
     from toga.app import App
@@ -46,7 +46,7 @@ class CameraDevice:
 
 class Camera:
     def __init__(self, app: App):
-        self.factory = get_platform_factory()
+        self.factory = get_factory()
         self._app = app
         self._impl = self.factory.Camera(self)
 
@@ -78,7 +78,7 @@ class Camera:
         :returns: An asynchronous result; when awaited, returns True if the app has
             permission to take a photo; False otherwise.
         """
-        result = PermissionResult(None)
+        result = PermissionResult()
 
         if has_permission := self.has_permission:
             result.set_result(has_permission)
@@ -116,6 +116,6 @@ class Camera:
             captured by the camera, or `None` if the photo was  cancelled.
         :raises PermissionError: if the app does not have permission to use the camera.
         """
-        photo = PhotoResult(None)
+        photo = PhotoResult()
         self._impl.take_photo(photo, device=device, flash=flash)
         return photo

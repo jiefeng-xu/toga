@@ -1,19 +1,19 @@
+from contextlib import contextmanager
+
 import pytest
 
 import toga
-from toga.colors import rgb
+from toga import Canvas
+from toga.colors import BLACK, CORNFLOWERBLUE, REBECCAPURPLE, Color
 from toga.constants import FillRule
 from toga.fonts import SYSTEM, SYSTEM_DEFAULT_FONT_SIZE, Font
-from toga.widgets.canvas import (
-    ClosedPathContext,
-    DrawingAction,
-    FillContext,
-    State,
-    StrokeContext,
-)
+from toga.widgets.canvas import ClosePath, Fill, State, Stroke
+from toga.widgets.canvas.canvas import drawing_context_property
 from toga_dummy.utils import assert_action_not_performed, assert_action_performed
 
-REBECCA_PURPLE_COLOR = rgb(102, 51, 153)
+BLACK_COLOR = Color.parse(BLACK)
+CORNFLOWERBLUE_COLOR = Color.parse(CORNFLOWERBLUE)
+REBECCAPURPLE_COLOR = Color.parse(REBECCAPURPLE)
 
 
 def test_widget_created():
@@ -82,6 +82,33 @@ def test_focus_noop(widget):
     assert_action_not_performed(widget, "focus")
 
 
+def test_resize_idempotent(widget, on_resize_handler):
+    """The resize handler is only invoked when the canvas size changes."""
+    # The first notification always invokes the handler.
+    widget._impl.simulate_resize(100, 200)
+    on_resize_handler.assert_called_once_with(widget, width=100, height=200)
+    on_resize_handler.reset_mock()
+
+    # Notifying the same size again doesn't invoke the handler.
+    widget._impl.simulate_resize(100, 200)
+    on_resize_handler.assert_not_called()
+
+    # Fractional sizes are rounded; a size that rounds to the current size
+    # doesn't invoke the handler.
+    widget._impl.simulate_resize(100.4, 199.6)
+    on_resize_handler.assert_not_called()
+
+    # A change in either dimension invokes the handler with integer sizes.
+    widget._impl.simulate_resize(150.2, 200.0)
+    on_resize_handler.assert_called_once_with(widget, width=150, height=200)
+    assert type(on_resize_handler.call_args.kwargs["width"]) is int
+    assert type(on_resize_handler.call_args.kwargs["height"]) is int
+    on_resize_handler.reset_mock()
+
+    widget._impl.simulate_resize(150, 250)
+    on_resize_handler.assert_called_once_with(widget, width=150, height=250)
+
+
 def test_redraw(widget):
     """The canvas can be redrawn."""
     widget.redraw()
@@ -97,41 +124,35 @@ def test_redraw(widget):
 
 def test_closed_path(widget):
     """A canvas can produce a ClosedPath sub-state."""
-    with widget.ClosedPath(x=10, y=20) as closed_path:
+    with widget.close_path() as closed_path:
         # A fresh state has been created as a sub-state of the canvas.
-        assert isinstance(closed_path, ClosedPathContext)
+        assert isinstance(closed_path, ClosePath)
         assert closed_path is not widget.root_state
-        assert closed_path.x == 10
-        assert closed_path.y == 20
 
 
 def test_fill(widget):
     """A canvas can produce a Fill sub-state."""
-    with widget.Fill(
-        x=10, y=20, color="rebeccapurple", fill_rule=FillRule.EVENODD
-    ) as fill:
+    with widget.fill(fill_rule=FillRule.EVENODD, fill_style=REBECCAPURPLE) as fill:
         # A fresh state has been created as a sub-state of the canvas.
-        assert isinstance(fill, FillContext)
+        assert isinstance(fill, Fill)
         assert fill is not widget.root_state
 
-        assert fill.x == 10
-        assert fill.y == 20
-        assert fill.color == REBECCA_PURPLE_COLOR
+        assert fill.fill_style == REBECCAPURPLE_COLOR
         assert fill.fill_rule == FillRule.EVENODD
 
 
 def test_stroke(widget):
     """A canvas can produce a Stroke sub-state."""
-    with widget.Stroke(
-        x=10, y=20, color="rebeccapurple", line_width=5, line_dash=[2, 7]
+    with widget.stroke(
+        stroke_style=REBECCAPURPLE,
+        line_width=5,
+        line_dash=[2, 7],
     ) as stroke:
         # A fresh state has been created as a sub-state of the canvas.
-        assert isinstance(stroke, StrokeContext)
+        assert isinstance(stroke, Stroke)
         assert stroke is not widget.root_state
 
-        assert stroke.x == 10
-        assert stroke.y == 20
-        assert stroke.color == REBECCA_PURPLE_COLOR
+        assert stroke.stroke_style == REBECCAPURPLE_COLOR
         assert stroke.line_width == 5.0
         assert stroke.line_dash == [2, 7]
 
@@ -191,45 +212,87 @@ def test_as_image(widget):
     assert_action_performed(widget, "get image data")
 
 
-def test_deprecated_class_names():
-    """Deprecated names work, but issue a warning."""
-    with pytest.warns(DeprecationWarning):
-        from toga.widgets.canvas import DrawingObject
-
-    assert DrawingObject is DrawingAction
-
-    with pytest.warns(DeprecationWarning):
-        from toga.widgets.canvas import Context
-
-    assert Context is State
-
-    # A completely bogus name still fails.
-    with pytest.raises(ImportError):
-        from toga.widgets.canvas import Nonexistent  # noqa: F401
+# Utility methods to abstract how context is saved and restored. Context attributes
+# should behave the same whether one uses the state() context manager or the save() and
+# restore() methods.
 
 
-def test_deprecated_attribute_names(widget):
-    with pytest.warns(DeprecationWarning):
-        context_property = widget.context
+def state_context_manager(canvas):
+    # Is already a context manager:
+    return canvas.state()
 
-    assert context_property is widget.root_state
 
-    # Create one sub-state first, to make sure we generate the new one in the right
-    # place — on the root state.
-    with widget.root_state.state() as state_1:
-        with pytest.warns(DeprecationWarning):
-            with widget.Context() as state_2:
-                pass
+@contextmanager
+def save_and_restore(canvas):
+    canvas.save()
+    try:
+        yield
+    finally:
+        canvas.restore()
 
-    assert widget.root_state.drawing_actions == [state_1, state_2]
 
-    widget.root_state.clear()
+@pytest.mark.parametrize(
+    "name, default, assign_1, check_1, assign_2, check_2",
+    [
+        (
+            "fill_style",
+            BLACK_COLOR,
+            REBECCAPURPLE,
+            REBECCAPURPLE_COLOR,
+            CORNFLOWERBLUE,
+            CORNFLOWERBLUE_COLOR,
+        ),
+        (
+            "stroke_style",
+            BLACK_COLOR,
+            REBECCAPURPLE,
+            REBECCAPURPLE_COLOR,
+            CORNFLOWERBLUE,
+            CORNFLOWERBLUE_COLOR,
+        ),
+        ("line_width", 1.0, 5, 5.0, 10.0, 10.0),
+        ("line_dash", [], [1, 2], [1.0, 2.0], [2.0, 3.0], [2.0, 3.0]),
+    ],
+)
+@pytest.mark.parametrize("restore_method", [state_context_manager, save_and_restore])
+def test_attributes_save_restore(
+    widget, name, default, assign_1, check_1, assign_2, check_2, restore_method
+):
+    """Context attributes can be set, accessed, and restored, but not deleted."""
+    assert getattr(widget, name) == default
 
-    # Create one sub-state first, to make sure we generate the new one in the right
-    # place — on the root state.
-    with widget.root_state.state() as state_3:
-        with pytest.warns(DeprecationWarning):
-            with widget.root_state.Context() as state_4:
-                pass
+    with restore_method(widget):
+        assert getattr(widget, name) == default
 
-    assert widget.root_state.drawing_actions == [state_3, state_4]
+        setattr(widget, name, assign_1)
+        assert getattr(widget, name) == check_1
+
+        with restore_method(widget):
+            assert getattr(widget, name) == check_1
+            setattr(widget, name, assign_2)
+            assert getattr(widget, name) == check_2
+
+        assert getattr(widget, name) == check_1
+
+    assert getattr(widget, name) == default
+
+    match = (
+        r"Drawing context attributes can't be deleted or set to None\. To reset to a "
+        r"default or previous value, do so explicitly or reset to a previous context "
+        r"state\."
+    )
+
+    with pytest.raises(ValueError, match=match):
+        delattr(widget, name)
+
+    with pytest.raises(ValueError, match=match):
+        setattr(widget, name, None)
+
+
+@pytest.mark.parametrize(
+    "attr_name",
+    ["fill_style", "stroke_style", "line_width", "line_dash"],
+)
+def test_attribute_class_level_access(widget, attr_name):
+    """Class-level access of a context attribute returns the property itself."""
+    assert isinstance(getattr(Canvas, attr_name), drawing_context_property)

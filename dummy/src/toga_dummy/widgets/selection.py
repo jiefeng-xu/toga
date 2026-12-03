@@ -6,17 +6,17 @@ class Selection(Widget):
         self._action("create Selection")
         self._items = []
 
-    def insert(self, index, item):
+    def source_insert(self, *, index, item):
         self._action("insert item", index=index, item=item)
         self._items.insert(index, item)
         # If this is the first item to be inserted, it should be selected.
         if len(self._items) == 1:
             self.simulate_selection(self._items[0])
 
-    def change(self, item):
+    def source_change(self, *, item):
         self._action("change item", item=item)
 
-    def remove(self, index, item):
+    def source_remove(self, *, index, item):
         self._action("remove item", index=index, item=item)
         del self._items[index]
 
@@ -28,7 +28,7 @@ class Selection(Widget):
                 selected = None
             self.simulate_selection(selected)
 
-    def clear(self):
+    def source_clear(self):
         self._action("clear")
         self._items = []
         self.simulate_selection(None)

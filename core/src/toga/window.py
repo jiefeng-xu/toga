@@ -1,18 +1,16 @@
 from __future__ import annotations
 
-import warnings
 from builtins import id as identifier
 from collections.abc import Iterator, MutableSet
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol, TypeVar
+from typing import TYPE_CHECKING, Any, Protocol
 
 import toga
 from toga import dialogs
 from toga.command import CommandSet
 from toga.constants import WindowState
-from toga.handlers import AsyncResult, wrapped_handler
+from toga.handlers import wrapped_handler
 from toga.images import Image
-from toga.platform import get_platform_factory
+from toga.platform import get_factory
 from toga.types import Position, Size
 
 if TYPE_CHECKING:
@@ -34,10 +32,10 @@ def _initial_position() -> Position:
 
     :returns: The position for the new window.
     """
-    # Each new window created without an explicit position is positioned
-    # 50px down and to the right from the previous window, with the first
-    # window positioned at (100, 100). Every 15 windows, move back to a
-    # y coordinate of 100, and start from 50 pixels further right.
+    # Each new window created without an explicit position is positioned 50px down and
+    # to the right from the previous window, with the first window positioned at
+    # (100, 100). Every 15 windows, move back to a y coordinate of 100, and start from
+    # 50 pixels further right.
     global _window_count
     _window_count += 1
 
@@ -94,9 +92,8 @@ class OnCloseHandler(Protocol):
     def __call__(self, window: Window, **kwargs: Any) -> bool:
         """A handler to invoke when a window is about to close.
 
-        The return value of this callback controls whether the window
-        is allowed to close.
-        This can be used to prevent a window closing with unsaved changes, etc.
+        The return value of this callback controls whether the window is allowed to
+        close. This can be used to prevent a window closing with unsaved changes, etc.
 
         :param window: The window instance that is closing.
         :param kwargs: Ensures compatibility with arguments added in future versions.
@@ -167,36 +164,14 @@ class OnResizeHandler(Protocol):
         does not cause a change in layout size and therefore, the event will not be
         triggered.
 
-        On mobile platforms, it is also triggered when the orientation of the
-        device is changed.
+        On mobile platforms, it is also triggered when the orientation of the device is
+        changed.
 
         :param window: The window instance that resizes.
         :param kwargs: Ensures compatibility with additional arguments introduced in
             future versions.
         """
         ...
-
-
-_DialogResultT = TypeVar("_DialogResultT", contravariant=True)
-
-
-class DialogResultHandler(Protocol[_DialogResultT]):
-    def __call__(self, window: Window, result: _DialogResultT, **kwargs: Any) -> object:
-        """A handler to invoke when a dialog is closed.
-
-        :param window: The window that opened the dialog.
-        :param result: The result returned by the dialog.
-        :param kwargs: Ensures compatibility with arguments added in future versions.
-        """
-
-
-class Dialog(AsyncResult):
-    RESULT_TYPE = "dialog"
-
-    def __init__(self, window: Window, on_result: DialogResultHandler[Any]):
-        super().__init__(on_result=on_result)
-        self.window = window
-        self.app = window.app
 
 
 class Window:
@@ -252,7 +227,21 @@ class Window:
         if App.app is None:
             raise RuntimeError("Cannot create a Window before creating an App")
 
-        self.factory = get_platform_factory()
+        # Initialize event handlers to no-op defaults BEFORE creating the
+        # implementation. Some platforms (Cocoa, .NET Framework 4.x WinForms) fire
+        # resize / focus callbacks during impl construction, before the explicit
+        # `self.on_X = ...` assignments below have run. Without these defaults the
+        # dispatched callback raises AttributeError on `self._on_resize` /
+        # `self._on_gain_focus` / etc. See beeware/toga#4347 (resize during init on
+        # macOS) and #4357(gain_focus on .NET Framework 4.x).
+        self.on_close = None
+        self.on_gain_focus = None
+        self.on_lose_focus = None
+        self.on_show = None
+        self.on_hide = None
+        self.on_resize = None
+
+        self.factory = get_factory()
         self._impl = getattr(self.factory, self._WINDOW_CLASS)(
             interface=self,
             title=title if title else self._default_title,
@@ -267,7 +256,8 @@ class Window:
         if content:
             self.content = content
 
-        # Set up the event handlers on the interface
+        # Set up the event handlers on the interface (overrides the no-op defaults
+        # installed above with the user-supplied handlers).
         self.on_close = on_close
         self.on_gain_focus = on_gain_focus
         self.on_lose_focus = on_lose_focus
@@ -341,9 +331,9 @@ class Window:
     def close(self) -> None:
         """Close the window.
 
-        This *does not* invoke the `on_close` handler. If the window being closed
-        is the app's main window, it will trigger `on_exit` handling; otherwise, the
-        window will be immediately and unconditionally closed.
+        This *does not* invoke the `on_close` handler. If the window being closed is the
+        app's main window, it will trigger `on_exit` handling; otherwise, the window
+        will be immediately and unconditionally closed.
 
         Once a window has been closed, it *cannot* be reused. The behavior of any method
         or property on a [`Window`][toga.Window] instance after it has been closed is
@@ -354,7 +344,7 @@ class Window:
             triggered `on_exit` handling.
         """
         close_window = True
-        if self.app.main_window == self:
+        if self.app.main_window is self:
             # Closing the window marked as the main window is a request to exit.
             self.app.request_exit()
             close_window = False
@@ -392,8 +382,7 @@ class Window:
         return self._closed
 
     def show(self) -> None:
-        """Show the window. If the window is already visible, this method has no
-        effect.
+        """Show the window. If the window is already visible, this method has no effect.
 
         :raises ValueError: If the window is currently in a minimized, full screen or
             presentation state.
@@ -534,8 +523,7 @@ class Window:
     ######################################################################
 
     def hide(self) -> None:
-        """Hide the window. If the window is already hidden, this method has no
-        effect.
+        """Hide the window. If the window is already hidden, this method has no effect.
 
         :raises ValueError: If the window is currently in a minimized, full screen or
             presentation state.
@@ -570,8 +558,8 @@ class Window:
     def state(self) -> WindowState:
         """The current state of the window.
 
-        When the window is in transition, then this will return the state it
-        is transitioning towards, instead of the actual instantaneous state.
+        When the window is in transition, then this will return the state it is
+        transitioning towards, instead of the actual instantaneous state.
 
         :raises RuntimeError: If state change is requested while the window is
             hidden.
@@ -692,267 +680,6 @@ class Window:
     def on_resize(self, handler):
         self._on_resize = wrapped_handler(self, handler)
 
-    ######################################################################
-    # 2024-06: Backwards compatibility for <= 0.4.5
-    ######################################################################
-
-    def info_dialog(
-        self,
-        title: str,
-        message: str,
-        on_result: DialogResultHandler[None] | None = None,
-    ) -> Dialog:
-        """**DEPRECATED** - await [`dialog()`][toga.Window.dialog] with an
-        [`InfoDialog`][toga.InfoDialog]"""
-        warnings.warn(
-            "info_dialog(...) has been deprecated; use dialog(toga.InfoDialog(...))",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-
-        result = Dialog(
-            self,
-            on_result=wrapped_handler(self, on_result) if on_result else None,
-        )
-        result.dialog = dialogs.InfoDialog(title, message)
-        result.dialog._impl.show(self, result)
-        return result
-
-    def question_dialog(
-        self,
-        title: str,
-        message: str,
-        on_result: DialogResultHandler[bool] | None = None,
-    ) -> Dialog:
-        """**DEPRECATED** - await [`dialog()`][toga.Window.dialog] with a
-        [`QuestionDialog`][toga.QuestionDialog]"""
-        warnings.warn(
-            (
-                "question_dialog(...) has been deprecated; "
-                "use dialog(toga.QuestionDialog(...))"
-            ),
-            DeprecationWarning,
-            stacklevel=2,
-        )
-
-        result = Dialog(
-            self,
-            on_result=wrapped_handler(self, on_result) if on_result else None,
-        )
-        result.dialog = dialogs.QuestionDialog(title, message)
-        result.dialog._impl.show(self, result)
-        return result
-
-    def confirm_dialog(
-        self,
-        title: str,
-        message: str,
-        on_result: DialogResultHandler[bool] | None = None,
-    ) -> Dialog:
-        """**DEPRECATED** - await [`dialog()`][toga.Window.dialog] with a
-        [`ConfirmDialog`][toga.ConfirmDialog]"""
-        warnings.warn(
-            (
-                "confirm_dialog(...) has been deprecated; "
-                "use dialog(toga.ConfirmDialog(...))"
-            ),
-            DeprecationWarning,
-            stacklevel=2,
-        )
-
-        result = Dialog(
-            self,
-            on_result=wrapped_handler(self, on_result) if on_result else None,
-        )
-        result.dialog = dialogs.ConfirmDialog(title, message)
-        result.dialog._impl.show(self, result)
-        return result
-
-    def error_dialog(
-        self,
-        title: str,
-        message: str,
-        on_result: DialogResultHandler[None] | None = None,
-    ) -> Dialog:
-        """**DEPRECATED** - await [`dialog()`][toga.Window.dialog] with an
-        [`ErrorDialog`][toga.ErrorDialog]"""
-        warnings.warn(
-            "error_dialog(...) has been deprecated; use dialog(toga.ErrorDialog(...))",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-
-        result = Dialog(
-            self,
-            on_result=wrapped_handler(self, on_result) if on_result else None,
-        )
-        result.dialog = dialogs.ErrorDialog(title, message)
-        result.dialog._impl.show(self, result)
-        return result
-
-    def stack_trace_dialog(
-        self,
-        title: str,
-        message: str,
-        content: str,
-        retry: bool = False,
-        on_result: DialogResultHandler[bool] | DialogResultHandler[None] | None = None,
-    ) -> Dialog:
-        """**DEPRECATED** - await [`dialog()`][toga.Window.dialog] with a
-        [`StackTraceDialog`][toga.StackTraceDialog]"""
-        warnings.warn(
-            (
-                "stack_trace_dialog(...) has been deprecated; "
-                "use dialog(toga.StackTraceDialog(...))"
-            ),
-            DeprecationWarning,
-            stacklevel=2,
-        )
-
-        result = Dialog(
-            self,
-            on_result=wrapped_handler(self, on_result) if on_result else None,
-        )
-        result.dialog = dialogs.StackTraceDialog(
-            title,
-            message=message,
-            content=content,
-            retry=retry,
-        )
-        result.dialog._impl.show(self, result)
-        return result
-
-    def save_file_dialog(
-        self,
-        title: str,
-        suggested_filename: Path | str,
-        file_types: list[str] | None = None,
-        on_result: DialogResultHandler[Path | None] | None = None,
-    ) -> Dialog:
-        """**DEPRECATED** - await [`dialog()`][toga.Window.dialog] with a
-        [`SaveFileDialog`][toga.SaveFileDialog]"""
-        warnings.warn(
-            (
-                "save_file_dialog(...) has been deprecated; "
-                "use dialog(toga.SaveFileDialog(...))"
-            ),
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        result = Dialog(
-            self,
-            on_result=wrapped_handler(self, on_result) if on_result else None,
-        )
-        result.dialog = dialogs.SaveFileDialog(
-            title,
-            suggested_filename=suggested_filename,
-            file_types=file_types,
-        )
-        result.dialog._impl.show(self, result)
-        return result
-
-    def open_file_dialog(
-        self,
-        title: str,
-        initial_directory: Path | str | None = None,
-        file_types: list[str] | None = None,
-        multiple_select: bool = False,
-        on_result: (
-            DialogResultHandler[list[Path]]
-            | DialogResultHandler[Path]
-            | DialogResultHandler[None]
-            | None
-        ) = None,
-    ) -> Dialog:
-        """**DEPRECATED** - await [`dialog()`][toga.Window.dialog] with an
-        [`OpenFileDialog`][toga.OpenFileDialog]"""
-        warnings.warn(
-            (
-                "open_file_dialog(...) has been deprecated; "
-                "use dialog(toga.OpenFileDialog(...))"
-            ),
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        result = Dialog(
-            self,
-            on_result=wrapped_handler(self, on_result) if on_result else None,
-        )
-        result.dialog = dialogs.OpenFileDialog(
-            title,
-            initial_directory=initial_directory,
-            file_types=file_types,
-            multiple_select=multiple_select,
-        )
-        result.dialog._impl.show(self, result)
-        return result
-
-    def select_folder_dialog(
-        self,
-        title: str,
-        initial_directory: Path | str | None = None,
-        multiple_select: bool = False,
-        on_result: (
-            DialogResultHandler[list[Path]]
-            | DialogResultHandler[Path]
-            | DialogResultHandler[None]
-            | None
-        ) = None,
-    ) -> Dialog:
-        """**DEPRECATED** - await [`dialog()`][toga.Window.dialog] with a
-        [`SelectFolderDialog`][toga.SelectFolderDialog]"""
-        warnings.warn(
-            (
-                "select_folder_dialog(...) has been deprecated; "
-                "use dialog(toga.SelectFolderDialog(...))"
-            ),
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        result = Dialog(
-            self,
-            on_result=wrapped_handler(self, on_result) if on_result else None,
-        )
-        result.dialog = dialogs.SelectFolderDialog(
-            title,
-            initial_directory=initial_directory,
-            multiple_select=multiple_select,
-        )
-        result.dialog._impl.show(self, result)
-        return result
-
-    ######################################################################
-    # End backwards compatibility
-    ######################################################################
-
-    ######################################################################
-    # 2024-10: Backwards compatibility for < 0.5.0
-    ######################################################################
-    @property
-    def full_screen(self) -> bool:
-        """**DEPRECATED** – Use [`Window.state`][toga.Window.state]."""
-        warnings.warn(
-            "`Window.full_screen` is deprecated. Use `Window.state` instead.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return bool(self.state == WindowState.FULLSCREEN)
-
-    @full_screen.setter
-    def full_screen(self, is_full_screen: bool) -> None:
-        warnings.warn(
-            "`Window.full_screen` is deprecated. Use `Window.state` instead.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        target_state = WindowState.FULLSCREEN if is_full_screen else WindowState.NORMAL
-        if self.state != target_state:
-            self._impl.set_window_state(target_state)
-
-    ######################################################################
-    # End Backwards compatibility
-    ######################################################################
-
 
 class MainWindow(Window):
     _WINDOW_CLASS = "MainWindow"
@@ -967,13 +694,12 @@ class MainWindow(Window):
         # Create a toolbar that is linked to the app.
         self._toolbar = CommandSet(app=self.app)
 
-        # If the window has been created during startup(), we don't want to
-        # install a change listener yet, as the startup process may install
-        # additional commands - we want to wait until startup is complete,
-        # create the initial state of the menus and toolbars, and then add a
-        # change listener. However, if startup *has* completed, we can install a
-        # change listener immediately, and trigger the creation of menus and
-        # toolbars.
+        # If the window has been created during startup(), we don't want to install a
+        # change listener yet, as the startup process may install additional commands -
+        # we want to wait until startup is complete, create the initial state of the
+        # menus and toolbars, and then add a change listener. However, if startup *has*
+        # completed, we can install a change listener immediately, and trigger the
+        # creation of menus and toolbars.
         if self.app.commands.on_change:
             self._toolbar.on_change = self._impl.create_toolbar
 

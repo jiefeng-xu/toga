@@ -8,6 +8,7 @@ from .properties import toga_x_text_align, toga_y_text_align
 class MultilineTextInputProbe(SimpleProbe):
     native_class = QTextEdit
     redo_available = True
+    supports_simulate_mouse_wheel = False
 
     @property
     def value(self):
@@ -83,3 +84,10 @@ class MultilineTextInputProbe(SimpleProbe):
 
     def end_undo_block(self):
         self.native.editingFinished.emit()
+
+    def paste_rich_text(self, text):
+        pytest.skip("Pasting rich text not supported on this platform")
+
+    @property
+    def typing_font(self):
+        pytest.skip("Pasting rich text not supported on this platform")

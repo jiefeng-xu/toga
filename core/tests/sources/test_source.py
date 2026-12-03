@@ -1,7 +1,5 @@
 from unittest.mock import Mock
 
-import pytest
-
 from toga.sources import Source
 
 
@@ -23,11 +21,11 @@ def test_notify():
 
     # activate listener
     source.notify("message1")
-    listener1.message1.assert_called_once_with()
+    listener1.source_message1.assert_called_once_with()
 
     # activate listener with data
     source.notify("message2", arg1=11, arg2=22)
-    listener1.message2.assert_called_once_with(arg1=11, arg2=22)
+    listener1.source_message2.assert_called_once_with(arg1=11, arg2=22)
 
     # add more widgets to listeners
     listener2 = Mock()
@@ -36,13 +34,13 @@ def test_notify():
 
     # activate listener
     source.notify("message3")
-    listener1.message3.assert_called_once_with()
-    listener2.message3.assert_called_once_with()
+    listener1.source_message3.assert_called_once_with()
+    listener2.source_message3.assert_called_once_with()
 
     # activate listener with data
     source.notify("message4", arg1=11, arg2=22)
-    listener1.message4.assert_called_once_with(arg1=11, arg2=22)
-    listener2.message4.assert_called_once_with(arg1=11, arg2=22)
+    listener1.source_message4.assert_called_once_with(arg1=11, arg2=22)
+    listener2.source_message4.assert_called_once_with(arg1=11, arg2=22)
 
     # remove listener2
     source.remove_listener(listener2)
@@ -50,8 +48,8 @@ def test_notify():
 
     # Activate listeners; listener2 not notified.
     source.notify("message5")
-    listener1.message5.assert_called_once_with()
-    listener2.message5.assert_not_called()
+    listener1.source_message5.assert_called_once_with()
+    listener2.source_message5.assert_not_called()
 
 
 def test_missing_listener_method():
@@ -68,41 +66,4 @@ def test_missing_listener_method():
     # This shouldn't raise an error
     source.notify("message1")
 
-    full_listener.message1.assert_called_once_with()
-
-
-def test_deprecate_listener():
-    import toga.sources.base
-
-    # Import Listener from toga.sources.base. Raises a deprecation warning.
-    with pytest.warns(
-        DeprecationWarning,
-        match=r"The Listener protocol has been deprecated;",
-    ):
-        from toga.sources.base import Listener
-
-    assert Listener is toga.sources.base.ListListener
-
-    with pytest.raises(
-        ImportError,
-        match=r"cannot import name 'NonExistent' from 'toga.sources.base'",
-    ):
-        from toga.sources.base import NonExistent  # noqa: F401
-
-    # "unimport" Listener
-    del toga.sources.base.Listener
-
-    # Import Listener from toga.sources.base. Raises a deprecation warning.
-    with pytest.warns(
-        DeprecationWarning,
-        match=r"The Listener protocol has been deprecated;",
-    ):
-        from toga.sources import Listener
-
-    assert Listener is toga.sources.base.ListListener
-
-    with pytest.raises(
-        ImportError,
-        match=r"cannot import name 'NonExistent' from 'toga.sources'",
-    ):
-        from toga.sources import NonExistent  # noqa: F401
+    full_listener.source_message1.assert_called_once_with()

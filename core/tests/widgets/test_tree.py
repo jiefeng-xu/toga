@@ -3,11 +3,46 @@ from unittest.mock import Mock
 import pytest
 
 import toga
-from toga.sources import TreeSource
+from toga.sources import AccessorColumn, Source, TreeSource
 from toga_dummy.utils import (
     assert_action_performed,
     assert_action_performed_with,
 )
+
+
+class CustomNode:
+    def __init__(self, key=None, value=None, other=None, children=None):
+        self.key = key
+        self.value = value
+        self.other = other
+        if children is not None:
+            children = list(children)
+        self._children = children
+
+    def __len__(self):
+        if self._children is not None:
+            return len(self._children)
+
+    def __getitem__(self, index):
+        if self._children is not None:
+            return self._children[index]
+        else:
+            raise IndexError("Node does not have children.")
+
+    def can_have_children(self):
+        return self._children is not None
+
+
+class ReadonlySource(Source):
+    def __init__(self, data):
+        super().__init__()
+        self._data = list(data)
+
+    def __len__(self):
+        return len(self._data)
+
+    def __getitem__(self, index):
+        return self._data[index]
 
 
 @pytest.fixture
@@ -67,8 +102,10 @@ def source():
 @pytest.fixture
 def tree(source, on_select_handler, on_activate_handler):
     return toga.Tree(
-        ["Title", "Value"],
-        accessors=["key", "value"],
+        [
+            AccessorColumn("Title", "key"),
+            AccessorColumn("Value", "value"),
+        ],
         data=source,
         on_select=on_select_handler,
         on_activate=on_activate_handler,
@@ -83,20 +120,109 @@ def test_tree_created():
 
     assert len(tree.data) == 0
     assert tree.headings == ["First", "Second"]
-    assert tree.accessors == ["first", "second"]
+    assert [col.accessor for col in tree.columns] == ["first", "second"]
+    assert tree.data.accessors == ["first", "second"]
+    assert tree.columns == [
+        AccessorColumn("First", "first"),
+        AccessorColumn("Second", "second"),
+    ]
     assert not tree.multiple_select
+    assert tree.show_headings
     assert tree.missing_value == ""
     assert tree.on_select._raw is None
     assert tree.on_activate._raw is None
 
 
+def test_tree_created_explicit_show_headings():
+    """A minimal Tree can be created with show headings True."""
+    tree = toga.Tree(["First", "Second"], show_headings=True)
+    assert tree._impl.interface is tree
+    assert_action_performed(tree, "create Tree")
+
+    assert len(tree.data) == 0
+    assert tree.headings == ["First", "Second"]
+    assert [col.accessor for col in tree.columns] == ["first", "second"]
+    assert tree.data.accessors == ["first", "second"]
+    assert tree.columns == [
+        AccessorColumn("First", "first"),
+        AccessorColumn("Second", "second"),
+    ]
+    assert not tree.multiple_select
+    assert tree.show_headings
+    assert tree.missing_value == ""
+    assert tree.on_select._raw is None
+    assert tree.on_activate._raw is None
+
+
+def test_tree_created_explicit_show_headings_false():
+    """A minimal Tree can be created with show headings False."""
+    tree = toga.Tree(["First", "Second"], show_headings=False)
+    assert tree._impl.interface is tree
+    assert_action_performed(tree, "create Tree")
+
+    assert len(tree.data) == 0
+    assert tree.headings is None
+    assert [col.accessor for col in tree.columns] == ["first", "second"]
+    assert tree.data.accessors == ["first", "second"]
+    assert tree.columns == [
+        AccessorColumn("First", "first"),
+        AccessorColumn("Second", "second"),
+    ]
+    assert not tree.multiple_select
+    assert not tree.show_headings
+    assert tree.missing_value == ""
+    assert tree.on_select._raw is None
+    assert tree.on_activate._raw is None
+
+
+def test_tree_create_columns():
+    """A Tree can be created with column objects."""
+    tree = toga.Tree(
+        [
+            AccessorColumn("First"),
+            AccessorColumn("Second"),
+        ]
+    )
+    assert tree._impl.interface == tree
+    assert_action_performed(tree, "create Tree")
+
+    assert len(tree.data) == 0
+    assert tree.headings == ["First", "Second"]
+    assert [col.accessor for col in tree.columns] == ["first", "second"]
+    assert tree.data.accessors == ["first", "second"]
+    assert tree.columns == [
+        AccessorColumn("First", "first"),
+        AccessorColumn("Second", "second"),
+    ]
+
+
+def test_tree_create_columns_with_accessors():
+    """A Tree can be created with column objects that supply accessors."""
+    tree = toga.Tree(
+        [
+            AccessorColumn("First", "primus"),
+            AccessorColumn("Second", "secundus"),
+        ]
+    )
+    assert tree._impl.interface == tree
+    assert_action_performed(tree, "create Tree")
+
+    assert len(tree.data) == 0
+    assert tree.headings == ["First", "Second"]
+    assert [col.accessor for col in tree.columns] == ["primus", "secundus"]
+    assert tree.data.accessors == ["primus", "secundus"]
+    assert tree.columns == [
+        AccessorColumn("First", "primus"),
+        AccessorColumn("Second", "secundus"),
+    ]
+
+
 def test_create_with_values(source, on_select_handler, on_activate_handler):
     """A Tree can be created with initial values."""
     tree = toga.Tree(
-        ["First", "Second"],
+        [AccessorColumn("First", "primus"), AccessorColumn("Second", "secondus")],
         id="foobar",
         data=source,
-        accessors=["primus", "secondus"],
         multiple_select=True,
         on_select=on_select_handler,
         on_activate=on_activate_handler,
@@ -110,7 +236,8 @@ def test_create_with_values(source, on_select_handler, on_activate_handler):
     assert tree.id == "foobar"
     assert len(tree.data) == 2
     assert tree.headings == ["First", "Second"]
-    assert tree.accessors == ["primus", "secondus"]
+    assert [col.accessor for col in tree.columns] == ["primus", "secondus"]
+    assert tree.data.accessors == ["key", "value"]
     assert tree.multiple_select
     assert tree.missing_value == "Boo!"
     assert tree.on_select._raw == on_select_handler
@@ -118,39 +245,51 @@ def test_create_with_values(source, on_select_handler, on_activate_handler):
     assert tree.style.width == 256
 
 
-def test_create_with_accessor_overrides():
-    """A Tree can partially override accessors."""
+def test_create_headerless():
+    """A Tree can be created with headerless columns."""
     tree = toga.Tree(
-        ["First", "Second"],
-        accessors={"First": "override"},
-    )
-    assert tree._impl.interface == tree
-    assert_action_performed(tree, "create Tree")
-
-    assert len(tree.data) == 0
-    assert tree.headings == ["First", "Second"]
-    assert tree.accessors == ["override", "second"]
-
-
-def test_create_no_headings():
-    """A Tree can be created with no headings."""
-    tree = toga.Tree(
-        headings=None,
-        accessors=["primus", "secondus"],
+        [AccessorColumn(None, "primus"), AccessorColumn(None, "secondus")],
+        show_headings=False,
     )
     assert tree._impl.interface == tree
     assert_action_performed(tree, "create Tree")
 
     assert len(tree.data) == 0
     assert tree.headings is None
-    assert tree.accessors == ["primus", "secondus"]
+    assert [col.accessor for col in tree.columns] == ["primus", "secondus"]
+    assert tree.data.accessors == ["primus", "secondus"]
+    assert tree.columns == [
+        AccessorColumn(None, "primus"),
+        AccessorColumn(None, "secondus"),
+    ]
+    assert not tree.show_headings
 
 
-def test_create_headings_required():
-    """A Tree requires either headings can be created with no headings."""
+def test_create_headerless_show_headings():
+    """A Tree can be created with headerless columns and show_headings True."""
+    tree = toga.Tree(
+        [AccessorColumn(None, "primus"), AccessorColumn(None, "secondus")],
+        show_headings=True,
+    )
+    assert tree._impl.interface == tree
+    assert_action_performed(tree, "create Tree")
+
+    assert len(tree.data) == 0
+    assert tree.headings == ["", ""]
+    assert [col.accessor for col in tree.columns] == ["primus", "secondus"]
+    assert tree.data.accessors == ["primus", "secondus"]
+    assert tree.columns == [
+        AccessorColumn(None, "primus"),
+        AccessorColumn(None, "secondus"),
+    ]
+    assert tree.show_headings
+
+
+def test_create_columns_required():
+    """A Tree requires columns."""
     with pytest.raises(
         ValueError,
-        match=r"Cannot create a tree without either headings or accessors",
+        match=r"Cannot create a tree without columns",
     ):
         toga.Tree()
 
@@ -224,6 +363,199 @@ def test_disable_no_op(tree):
             True,
             True,
         ),
+        # No data
+        (
+            None,
+            False,
+            False,
+        ),
+        # Tree source
+        (
+            TreeSource(
+                accessors=["key", "value"],
+                data=[
+                    (
+                        {"key": "People"},
+                        [
+                            ({"key": "Alice", "value": 123, "other": "extra1"}, None),
+                            ({"key": "Bob", "value": 234, "other": "extra2"}, None),
+                            ({"key": "Charlie", "value": 345, "other": "extra3"}, None),
+                        ],
+                    ),
+                ],
+            ),
+            True,
+            True,
+        ),
+        # Custom read-only source
+        (
+            ReadonlySource(
+                [
+                    CustomNode(
+                        "People",
+                        children=[
+                            CustomNode("Alice", 123, "extra1"),
+                            CustomNode("Bob", 234, "extra2"),
+                            CustomNode("Charlie", 345, "extra3"),
+                        ],
+                    )
+                ]
+            ),
+            True,
+            True,
+        ),
+    ],
+)
+def test_create_data(data, all_attributes, extra_attributes):
+    """Data can be created from a variety of sources."""
+
+    tree = toga.Tree(
+        [
+            AccessorColumn("Title", "key"),
+            AccessorColumn("Value", "value"),
+        ],
+        data=data,
+    )
+
+    # The implementation is a listener on the data
+    assert tree._impl in tree.data.listeners
+
+    if not isinstance(data, Source):
+        # A TreeSource has been constructed
+        assert isinstance(tree.data, TreeSource)
+    else:
+        # data gets set directly
+        assert tree.data is data
+
+    # The tree's accessors are what we expect
+    assert [col.accessor for col in tree.columns] == ["key", "value"]
+
+    # The source's accessors are what we expect, if it has them
+    if isinstance(tree.data, TreeSource):
+        assert tree.data.accessors == ["key", "value"]
+
+    if data is None:
+        assert len(tree.data) == 0
+    else:
+        assert len(tree.data) == 1
+        assert len(tree.data[0]) == 3
+
+        # The accessors are mapped in order.
+        assert tree.data[0].key == "People"
+
+        assert tree.data[0][0].key == "Alice"
+        assert tree.data[0][1].key == "Bob"
+        assert tree.data[0][2].key == "Charlie"
+
+    if all_attributes:
+        assert tree.data[0][0].value == 123
+        assert tree.data[0][1].value == 234
+        assert tree.data[0][2].value == 345
+
+    if extra_attributes:
+        assert tree.data[0][0].other == "extra1"
+        assert tree.data[0][1].other == "extra2"
+        assert tree.data[0][2].other == "extra3"
+
+
+@pytest.mark.parametrize(
+    "data, all_attributes, extra_attributes",
+    [
+        # Dictionary of single values
+        (
+            {
+                "People": {
+                    "Alice": None,
+                    "Bob": None,
+                    "Charlie": None,
+                }
+            },
+            False,
+            False,
+        ),
+        # Dictionary of tuples
+        (
+            {
+                ("People", None, None): {
+                    ("Alice", 123, "extra1"): None,
+                    ("Bob", 234, "extra2"): None,
+                    ("Charlie", 345, "extra4"): None,
+                }
+            },
+            True,
+            False,
+        ),
+        # List of tuples with tuples
+        (
+            [
+                (
+                    ("People", None, None),
+                    [
+                        (("Alice", 123, "extra1"), None),
+                        (("Bob", 234, "extra2"), None),
+                        (("Charlie", 345, "extra3"), None),
+                    ],
+                ),
+            ],
+            True,
+            False,
+        ),
+        # List of tuples with Dictionaries
+        (
+            [
+                (
+                    {"key": "People"},
+                    [
+                        ({"key": "Alice", "value": 123, "other": "extra1"}, None),
+                        ({"key": "Bob", "value": 234, "other": "extra2"}, None),
+                        ({"key": "Charlie", "value": 345, "other": "extra3"}, None),
+                    ],
+                ),
+            ],
+            True,
+            True,
+        ),
+        # No data
+        (
+            None,
+            False,
+            False,
+        ),
+        # Tree source
+        (
+            TreeSource(
+                accessors=["key", "value"],
+                data=[
+                    (
+                        {"key": "People"},
+                        [
+                            ({"key": "Alice", "value": 123, "other": "extra1"}, None),
+                            ({"key": "Bob", "value": 234, "other": "extra2"}, None),
+                            ({"key": "Charlie", "value": 345, "other": "extra3"}, None),
+                        ],
+                    ),
+                ],
+            ),
+            True,
+            True,
+        ),
+        # Custom read-only source
+        (
+            ReadonlySource(
+                [
+                    CustomNode(
+                        "People",
+                        children=[
+                            CustomNode("Alice", 123, "extra1"),
+                            CustomNode("Bob", 234, "extra2"),
+                            CustomNode("Charlie", 345, "extra3"),
+                        ],
+                    )
+                ]
+            ),
+            True,
+            True,
+        ),
     ],
 )
 def test_set_data(tree, on_select_handler, data, all_attributes, extra_attributes):
@@ -248,17 +580,32 @@ def test_set_data(tree, on_select_handler, data, all_attributes, extra_attribute
     # This triggered the select handler
     on_select_handler.assert_called_once_with(tree)
 
-    # A TreeSource has been constructed
-    assert isinstance(tree.data, TreeSource)
-    assert len(tree.data) == 1
-    assert len(tree.data[0]) == 3
+    if not isinstance(data, Source):
+        # A TreeSource has been constructed
+        assert isinstance(tree.data, TreeSource)
+    else:
+        # data gets set directly
+        assert tree.data is data
 
-    # The accessors are mapped in order.
-    assert tree.data[0].key == "People"
+    # The tree's accessors are what we expect
+    assert [col.accessor for col in tree.columns] == ["key", "value"]
 
-    assert tree.data[0][0].key == "Alice"
-    assert tree.data[0][1].key == "Bob"
-    assert tree.data[0][2].key == "Charlie"
+    # The source's accessors are what we expect, if it has them
+    if isinstance(tree.data, TreeSource):
+        assert tree.data.accessors == ["key", "value"]
+
+    if data is None:
+        assert len(tree.data) == 0
+    else:
+        assert len(tree.data) == 1
+        assert len(tree.data[0]) == 3
+
+        # The accessors are mapped in order.
+        assert tree.data[0].key == "People"
+
+        assert tree.data[0][0].key == "Alice"
+        assert tree.data[0][1].key == "Bob"
+        assert tree.data[0][2].key == "Charlie"
 
     if all_attributes:
         assert tree.data[0][0].value == 123
@@ -269,6 +616,98 @@ def test_set_data(tree, on_select_handler, data, all_attributes, extra_attribute
         assert tree.data[0][0].other == "extra1"
         assert tree.data[0][1].other == "extra2"
         assert tree.data[0][2].other == "extra3"
+
+
+def test_set_data_override_acessors(tree, on_select_handler):
+    """Setting data usually preserves accessors."""
+
+    # The selection hasn't changed yet.
+    on_select_handler.assert_not_called()
+
+    # The implementation is a listener on the data
+    old_data = tree.data
+    assert tree._impl in old_data.listeners
+
+    # Change the data
+    tree.data = TreeSource(
+        accessors=["key", "value", "extra"],
+        data={
+            ("People", None, None): {
+                ("Alice", 123, "extra1"): None,
+                ("Bob", 234, "extra2"): None,
+                ("Charlie", 345, "extra4"): None,
+            }
+        },
+    )
+
+    # The implementation is not a listener on the old data
+    assert tree._impl not in old_data.listeners
+
+    # The implementation is a listener on the new data
+    assert tree._impl in tree.data.listeners
+
+    # This triggered the select handler
+    on_select_handler.assert_called_once_with(tree)
+
+    # The tree's accessors have not changed
+    assert [col.accessor for col in tree.columns] == ["key", "value"]
+
+    # But the source's accessors have changed
+    assert tree.data.accessors == ["key", "value", "extra"]
+
+    # Change the data to a list
+    tree.data = [
+        (
+            ("People", None, None),
+            [
+                (("Alice", 123, "extra1"), None),
+                (("Bob", 234, "extra2"), None),
+                (("Charlie", 345, "extra3"), None),
+            ],
+        ),
+    ]
+
+    # The accessors have not changed
+    assert [col.accessor for col in tree.columns] == ["key", "value"]
+    assert tree.data.accessors == ["key", "value", "extra"]
+
+    # Change the data to something without accessors
+    tree.data = ReadonlySource(
+        [
+            CustomNode(
+                "People",
+                children=[
+                    CustomNode("Alice", 123, "extra1"),
+                    CustomNode("Bob", 234, "extra2"),
+                    CustomNode("Charlie", 345, "extra3"),
+                ],
+            )
+        ]
+    )
+
+    # The tree accessors have not changed
+    assert [col.accessor for col in tree.columns] == ["key", "value"]
+
+    # but the data doesn't have accessors
+    assert not hasattr(tree.data, "accessors")
+
+    # Change the data back to a list
+    tree.data = [
+        (
+            ("People", None, None),
+            [
+                (("Alice", 123, "extra1"), None),
+                (("Bob", 234, "extra2"), None),
+                (("Charlie", 345, "extra3"), None),
+            ],
+        ),
+    ]
+
+    # The tree's accessors have not changed
+    assert [col.accessor for col in tree.columns] == ["key", "value"]
+
+    # But the source's accessors have changed
+    assert tree.data.accessors == ["key", "value"]
 
 
 def test_single_selection(tree, on_select_handler):
@@ -347,95 +786,117 @@ def test_activation(tree, on_activate_handler):
     on_activate_handler.assert_called_once_with(tree, node=tree.data[0][1])
 
 
-def test_insert_column_accessor(tree):
-    """A column can be inserted at an accessor."""
-    tree.insert_column("value", "New Column", accessor="extra")
+def test_insert_column_object_by_index(tree):
+    """A column object can be inserted at a numerical index."""
+    tree.insert_column(1, AccessorColumn("New Column", "extra"))
 
     # The column was added
     assert_action_performed_with(
         tree,
         "insert column",
         index=1,
-        heading="New Column",
-        accessor="extra",
+        column=AccessorColumn("New Column", "extra"),
     )
     assert tree.headings == ["Title", "New Column", "Value"]
-    assert tree.accessors == ["key", "extra", "value"]
+    assert [col.accessor for col in tree.columns] == ["key", "extra", "value"]
+    assert tree.columns == [
+        AccessorColumn("Title", "key"),
+        AccessorColumn("New Column", "extra"),
+        AccessorColumn("Value", "value"),
+    ]
 
 
-def test_insert_column_unknown_accessor(tree):
+def test_insert_column_heading_column_object_index(tree):
+    """A column can be inserted before another column object."""
+
+    index_column = AccessorColumn("Value", "value")
+    tree.insert_column(index_column, "New Column")
+
+    # The column was added
+    assert_action_performed_with(
+        tree,
+        "insert column",
+        index=1,
+        column=AccessorColumn("New Column", "new_column"),
+    )
+    assert tree.headings == ["Title", "New Column", "Value"]
+    assert [col.accessor for col in tree.columns] == ["key", "new_column", "value"]
+    assert tree.columns == [
+        AccessorColumn("Title", "key"),
+        AccessorColumn("New Column", "new_column"),
+        AccessorColumn("Value", "value"),
+    ]
+
+
+def test_insert_column_object_index_unknown_column(tree):
     """If the insertion index accessor is unknown, an error is raised."""
+    index_column = AccessorColumn("Unknown", "missing")
     with pytest.raises(ValueError, match=r"not in list"):
-        tree.insert_column("unknown", "New Column", accessor="extra")
-
-
-def test_insert_column_index(tree):
-    """A column can be inserted."""
-
-    tree.insert_column(1, "New Column", accessor="extra")
-
-    # The column was added
-    assert_action_performed_with(
-        tree,
-        "insert column",
-        index=1,
-        heading="New Column",
-        accessor="extra",
-    )
-    assert tree.headings == ["Title", "New Column", "Value"]
-    assert tree.accessors == ["key", "extra", "value"]
+        tree.insert_column(index_column, AccessorColumn("New Column", "extra"))
 
 
 def test_insert_column_big_index(tree):
     """A column can be inserted at an index bigger than the number of columns."""
 
-    tree.insert_column(100, "New Column", accessor="extra")
+    tree.insert_column(100, AccessorColumn("New Column", "extra"))
 
     # The column was added
     assert_action_performed_with(
         tree,
         "insert column",
         index=2,
-        heading="New Column",
-        accessor="extra",
+        column=AccessorColumn("New Column", "extra"),
     )
     assert tree.headings == ["Title", "Value", "New Column"]
-    assert tree.accessors == ["key", "value", "extra"]
+    assert [col.accessor for col in tree.columns] == ["key", "value", "extra"]
+    assert tree.columns == [
+        AccessorColumn("Title", "key"),
+        AccessorColumn("Value", "value"),
+        AccessorColumn("New Column", "extra"),
+    ]
 
 
 def test_insert_column_negative_index(tree):
     """A column can be inserted at a negative index."""
 
-    tree.insert_column(-2, "New Column", accessor="extra")
+    tree.insert_column(-2, AccessorColumn("New Column", "extra"))
 
     # The column was added
     assert_action_performed_with(
         tree,
         "insert column",
         index=0,
-        heading="New Column",
-        accessor="extra",
+        column=AccessorColumn("New Column", "extra"),
     )
     assert tree.headings == ["New Column", "Title", "Value"]
-    assert tree.accessors == ["extra", "key", "value"]
+    assert [col.accessor for col in tree.columns] == ["extra", "key", "value"]
+    assert tree.columns == [
+        AccessorColumn("New Column", "extra"),
+        AccessorColumn("Title", "key"),
+        AccessorColumn("Value", "value"),
+    ]
 
 
 def test_insert_column_big_negative_index(tree):
     """A column can be inserted at a negative index larger than the number of
     columns."""
 
-    tree.insert_column(-100, "New Column", accessor="extra")
+    tree.insert_column(-100, AccessorColumn("New Column", "extra"))
 
     # The column was added
     assert_action_performed_with(
         tree,
         "insert column",
         index=0,
-        heading="New Column",
-        accessor="extra",
+        column=AccessorColumn("New Column", "extra"),
     )
     assert tree.headings == ["New Column", "Title", "Value"]
-    assert tree.accessors == ["extra", "key", "value"]
+    assert [col.accessor for col in tree.columns] == ["extra", "key", "value"]
+    assert tree.columns == [
+        AccessorColumn("New Column", "extra"),
+        AccessorColumn("Title", "key"),
+        AccessorColumn("Value", "value"),
+    ]
 
 
 def test_insert_column_no_accessor(tree):
@@ -448,62 +909,102 @@ def test_insert_column_no_accessor(tree):
         tree,
         "insert column",
         index=1,
-        heading="New Column",
-        accessor="new_column",
+        column=AccessorColumn("New Column", "new_column"),
     )
     assert tree.headings == ["Title", "New Column", "Value"]
-    assert tree.accessors == ["key", "new_column", "value"]
+    assert [col.accessor for col in tree.columns] == ["key", "new_column", "value"]
+    assert tree.columns == [
+        AccessorColumn("Title", "key"),
+        AccessorColumn("New Column", "new_column"),
+        AccessorColumn("Value", "value"),
+    ]
 
 
 def test_insert_column_no_headings(source):
     """A column can be inserted into a tree with no headings."""
-    tree = toga.Tree(headings=None, accessors=["key", "value"], data=source)
+    tree = toga.Tree(
+        [AccessorColumn(None, "key"), AccessorColumn(None, "value")],
+        data=source,
+        show_headings=False,
+    )
 
-    tree.insert_column(1, "New Column", accessor="extra")
+    tree.insert_column(1, AccessorColumn("New Column", "extra"))
 
     # The column was added
     assert_action_performed_with(
         tree,
         "insert column",
         index=1,
-        heading="",
-        accessor="extra",
+        column=AccessorColumn("New Column", "extra"),
     )
     assert tree.headings is None
-    assert tree.accessors == ["key", "extra", "value"]
+    assert [col.accessor for col in tree.columns] == ["key", "extra", "value"]
+    assert tree.columns == [
+        AccessorColumn(None, "key"),
+        AccessorColumn("New Column", "extra"),
+        AccessorColumn(None, "value"),
+    ]
 
 
 def test_insert_column_no_headings_missing_accessor(source):
-    """An accessor is mandatory when adding a column to a tree with no headings."""
-    tree = toga.Tree(headings=None, accessors=["key", "value"], data=source)
+    """A column object is mandatory when adding a column to a tree with no headings."""
+    tree = toga.Tree(
+        [AccessorColumn(None, "key"), AccessorColumn(None, "value")],
+        data=source,
+        show_headings=False,
+    )
 
     with pytest.raises(
         ValueError,
-        match=r"Must specify an accessor on a tree without headings",
+        match=r"Must specify a column object on a tree without headings",
     ):
         tree.insert_column(1, "New Column")
 
 
-def test_append_column(tree):
+def test_append_column_object(tree):
     """A column can be appended."""
-    tree.append_column("New Column", accessor="extra")
+    tree.append_column(AccessorColumn("New Column", "extra"))
 
     # The column was added
     assert_action_performed_with(
         tree,
         "insert column",
         index=2,
-        heading="New Column",
-        accessor="extra",
+        column=AccessorColumn("New Column", "extra"),
     )
     assert tree.headings == ["Title", "Value", "New Column"]
-    assert tree.accessors == ["key", "value", "extra"]
+    assert [col.accessor for col in tree.columns] == ["key", "value", "extra"]
+    assert tree.columns == [
+        AccessorColumn("Title", "key"),
+        AccessorColumn("Value", "value"),
+        AccessorColumn("New Column", "extra"),
+    ]
 
 
-def test_remove_column_accessor(tree):
-    """A column can be removed by accessor."""
+def test_append_column_str(tree):
+    """A column can be appended using a heading string."""
+    tree.append_column("New Column")
 
-    tree.remove_column("value")
+    # The column was added
+    assert_action_performed_with(
+        tree,
+        "insert column",
+        index=2,
+        column=AccessorColumn("New Column", "new_column"),
+    )
+    assert tree.headings == ["Title", "Value", "New Column"]
+    assert [col.accessor for col in tree.columns] == ["key", "value", "new_column"]
+    assert tree.columns == [
+        AccessorColumn("Title", "key"),
+        AccessorColumn("Value", "value"),
+        AccessorColumn("New Column", "new_column"),
+    ]
+
+
+def test_remove_column_object(tree):
+    """A column can be removed by column object."""
+
+    tree.remove_column(AccessorColumn("Value", "value"))
 
     # The column was removed
     assert_action_performed_with(
@@ -512,13 +1013,10 @@ def test_remove_column_accessor(tree):
         index=1,
     )
     assert tree.headings == ["Title"]
-    assert tree.accessors == ["key"]
-
-
-def test_remove_column_unknown_accessor(tree):
-    """If the column named for removal doesn't exist, an error is raised."""
-    with pytest.raises(ValueError, match=r"not in list"):
-        tree.remove_column("unknown")
+    assert [col.accessor for col in tree.columns] == ["key"]
+    assert tree.columns == [
+        AccessorColumn("Title", "key"),
+    ]
 
 
 def test_remove_column_invalid_index(tree):
@@ -539,7 +1037,10 @@ def test_remove_column_index(tree):
         index=1,
     )
     assert tree.headings == ["Title"]
-    assert tree.accessors == ["key"]
+    assert [col.accessor for col in tree.columns] == ["key"]
+    assert tree.columns == [
+        AccessorColumn("Title", "key"),
+    ]
 
 
 def test_remove_column_negative_index(tree):
@@ -554,14 +1055,17 @@ def test_remove_column_negative_index(tree):
         index=0,
     )
     assert tree.headings == ["Value"]
-    assert tree.accessors == ["value"]
+    assert [col.accessor for col in tree.columns] == ["value"]
+    assert tree.columns == [
+        AccessorColumn("Value", "value"),
+    ]
 
 
 def test_remove_column_no_headings(tree):
     """A column can be removed when there are no headings."""
     tree = toga.Tree(
-        headings=None,
-        accessors=["primus", "secondus"],
+        [AccessorColumn(None, "primus"), AccessorColumn(None, "secondus")],
+        show_headings=False,
     )
 
     tree.remove_column(1)
@@ -573,4 +1077,7 @@ def test_remove_column_no_headings(tree):
         index=1,
     )
     assert tree.headings is None
-    assert tree.accessors == ["primus"]
+    assert [col.accessor for col in tree.columns] == ["primus"]
+    assert tree.columns == [
+        AccessorColumn(None, "primus"),
+    ]

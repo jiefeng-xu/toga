@@ -8,11 +8,22 @@ ItemT = TypeVar("ItemT", contravariant=True)
 
 @runtime_checkable
 class ValueListener(Protocol, Generic[ItemT]):
-    """The protocol that must be implemented by objects that will act as a listener on a
-    value data source.
+    """The protocol describing the methods an object can implement to act as a
+    listener on a value data source.
+
+    Every method is optional. A source only calls the methods that a listener has,
+    so a listener only needs to implement the notifications it is interested in. As a
+    result, an `isinstance()` check against this protocol isn't a useful way to
+    decide whether an object can be a listener.
     """
 
-    def change(self, *, item: ItemT) -> None:
+    def source_pre_change(self, *, item: ItemT) -> None:
+        """A change is about to occur in an item.
+
+        :param item: The data object that is about to change.
+        """
+
+    def source_change(self, *, item: ItemT) -> None:
         """A change has occurred in an item.
 
         :param item: The data object that has changed.
@@ -21,35 +32,77 @@ class ValueListener(Protocol, Generic[ItemT]):
 
 @runtime_checkable
 class ListListener(ValueListener[ItemT], Protocol, Generic[ItemT]):
-    """The protocol that must be implemented by objects that will act as a listener on a
-    list data source.
+    """The protocol describing the methods an object can implement to act as a
+    listener on a list data source.
+
+    Every method is optional; see [`ValueListener`][toga.sources.ValueListener].
     """
 
-    def insert(self, *, index: int, item: ItemT) -> None:
+    def source_pre_insert(self, *, index: int, item: ItemT) -> None:
+        """An item is about to be added to the data source.
+
+        :param index: The 0-index position in the data.
+        :param item: The data object that will be added.
+        """
+
+    def source_insert(self, *, index: int, item: ItemT) -> None:
         """An item has been added to the data source.
 
         :param index: The 0-index position in the data.
         :param item: The data object that was added.
         """
 
-    def remove(self, *, index: int, item: ItemT) -> None:
+    def source_pre_remove(self, *, index: int, item: ItemT) -> None:
+        """An item is about to be removed from the data source.
+
+        :param index: The 0-index position in the data.
+        :param item: The data object that will be removed.
+        """
+
+    def source_remove(self, *, index: int, item: ItemT) -> None:
         """An item has been removed from the data source.
 
         :param index: The 0-index position in the data.
-        :param item: The data object that was added.
+        :param item: The data object that was removed.
         """
 
-    def clear(self) -> None:
+    def source_pre_clear(self) -> None:
+        """All items are about to be removed from the data source."""
+
+    def source_clear(self) -> None:
         """All items have been removed from the data source."""
 
 
 @runtime_checkable
 class TreeListener(ListListener[ItemT], Protocol, Generic[ItemT]):
-    """The protocol that must be implemented by objects that will act as a listener on a
-    tree data source.
+    """The protocol describing the methods an object can implement to act as a
+    listener on a tree data source.
+
+    Every method is optional; see [`ValueListener`][toga.sources.ValueListener].
     """
 
-    def insert(self, *, index: int, item: object, parent: ItemT | None = None) -> None:
+    def source_pre_insert(
+        self,
+        *,
+        index: int,
+        item: object,
+        parent: ItemT | None = None,
+    ) -> None:
+        """An item is about to be added to the data source.
+
+        :param index: The 0-index position in the data.
+        :param item: The data object that will be added.
+        :param parent: The parent of the data object that will be added, or `None`
+            if it is a root item.
+        """
+
+    def source_insert(
+        self,
+        *,
+        index: int,
+        item: object,
+        parent: ItemT | None = None,
+    ) -> None:
         """An item has been added to the data source.
 
         :param index: The 0-index position in the data.
@@ -58,11 +111,32 @@ class TreeListener(ListListener[ItemT], Protocol, Generic[ItemT]):
             if it is a root item.
         """
 
-    def remove(self, *, index: int, item: object, parent: ItemT | None = None) -> None:
+    def source_pre_remove(
+        self,
+        *,
+        index: int,
+        item: object,
+        parent: ItemT | None = None,
+    ) -> None:
+        """An item is about to be removed from the data source.
+
+        :param index: The 0-index position in the data.
+        :param item: The data object that will be removed.
+        :param parent: The parent of the data object that will be removed, or `None`
+            if it is a root item.
+        """
+
+    def source_remove(
+        self,
+        *,
+        index: int,
+        item: object,
+        parent: ItemT | None = None,
+    ) -> None:
         """An item has been removed from the data source.
 
         :param index: The 0-index position in the data.
-        :param item: The data object that was added.
+        :param item: The data object that was removed.
         :param parent: The parent of the data object that was removed, or `None`
             if it is a root item.
         """
@@ -86,8 +160,8 @@ class Source(Generic[ListenerT]):
     def add_listener(self, listener: ListenerT) -> None:
         """Add a new listener to this data source.
 
-        If the listener is already registered on this data source, the request to add is
-        ignored.
+        If the listener is already registered on this data source, the request to add
+        is ignored.
 
         :param listener: The listener to add
         """
@@ -108,29 +182,6 @@ class Source(Generic[ListenerT]):
         :param kwargs: The data associated with the notification.
         """
         for listener in self._listeners:
-            try:
-                method = getattr(listener, notification)
-            except AttributeError:
-                method = None
-
+            method = getattr(listener, f"source_{notification}", None)
             if method:
                 method(**kwargs)
-
-
-def __getattr__(name):
-    if name == "Listener":
-        import warnings
-
-        # Alias for backwards compatibility:
-        # Jan 2025: In 0.5.3 and earlier, ListListener was named Listener
-        global Listener
-        Listener = ListListener
-        warnings.warn(
-            "The Listener protocol has been deprecated; "
-            "use ListListener or TreeListener instead.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return Listener
-    else:
-        raise AttributeError(f"module '{__name__}' has no attribute '{name}'") from None

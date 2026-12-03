@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any, Protocol, overload
 
 import toga
 from toga.handlers import wrapped_handler
-from toga.platform import get_platform_factory
+from toga.platform import get_factory
 
 from .base import StyleT, Widget
 
@@ -150,7 +150,7 @@ class OptionItem:
 
     @icon.setter
     def icon(self, icon_or_name: IconContentT | None) -> None:
-        if get_platform_factory().OptionContainer.uses_icons:
+        if get_factory().OptionContainer.uses_icons:
             match icon_or_name:
                 case toga.Icon() | None as icon:
                     pass
@@ -419,7 +419,8 @@ class OptionContainer(Widget):
             [OptionContainer content][toga.widgets.optioncontainer.OptionContainerContentT]
             to display in the OptionContainer.
         :param on_select: Initial [`on_select`][toga.OptionContainer.on_select] handler.
-        :param kwargs: Initial style properties.
+        :param kwargs: Initial [Pack](/reference/api/style/pack.md) style properties.
+            These override matching properties on the `style` argument.
         """  # noqa: E501
         self._content = OptionList(self)
         self.on_select = None

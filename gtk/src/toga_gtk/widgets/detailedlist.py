@@ -250,22 +250,22 @@ class DetailedList(Widget):
         for item in source:
             self.store.append(self.row_factory(item))
 
-    def insert(self, index, item):
+    def source_insert(self, *, index, item):
         self.hide_actions()
         item_impl = self.row_factory(item)
         self.store.insert(index, item_impl)
         self.native_detailedlist.show_all()
         self.update_refresh_button()
 
-    def change(self, item):
+    def source_change(self, *, item):
         item._impl.update(self.interface, item)
 
-    def remove(self, item, index):
+    def source_remove(self, *, index, item):
         self.hide_actions()
         self.store.remove(index)
         self.update_refresh_button()
 
-    def clear(self):
+    def source_clear(self):
         self.hide_actions()
         self.store.remove_all()
         self.update_refresh_button()

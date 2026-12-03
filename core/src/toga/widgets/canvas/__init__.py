@@ -1,78 +1,61 @@
-import warnings
-
 from .canvas import Canvas, OnResizeHandler, OnTouchHandler
 from .drawingaction import (
     Arc,
     BeginPath,
     BezierCurveTo,
-    ClosePath,
+    DrawImage,
     DrawingAction,
     Ellipse,
-    Fill,
+    FillText,
     LineTo,
     MoveTo,
     QuadraticCurveTo,
     Rect,
     ResetTransform,
-    Rotate,
-    Scale,
-    Stroke,
-    Translate,
-    WriteText,
+    Restore,
+    RoundRect,
+    Save,
+    SetFillStyle,
+    SetLineDash,
+    SetLineWidth,
+    SetStrokeStyle,
+    StrokeText,
 )
 from .geometry import arc_to_bezier, sweepangle
-from .state import ClosedPathContext, FillContext, State, StrokeContext
-
-# Make sure deprecation warnings are shown by default
-warnings.filterwarnings("default", category=DeprecationWarning)
-
-_deprecated_names = {
-    # Jan 2026: DrawingAction was named DrawingObject, and State was named Context, in
-    # Toga 0.5.3 and earlier.
-    "DrawingObject": DrawingAction,
-    "Context": State,
-}
-
-
-def __getattr__(name):
-    if cls := _deprecated_names.get(name):
-        warnings.warn(
-            f"{name} has been renamed to {cls.__name__}",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return cls
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
+from .state import BaseState, ClosePath, Fill, Rotate, Scale, State, Stroke, Translate
 
 __all__ = [
-    "Canvas",
-    "OnResizeHandler",
-    "OnTouchHandler",
-    # Drawing Actions
-    "DrawingAction",
     "Arc",
+    "BaseState",
     "BeginPath",
     "BezierCurveTo",
+    "Canvas",
     "ClosePath",
+    "DrawImage",
+    "DrawingAction",
     "Ellipse",
     "Fill",
+    "FillText",
     "LineTo",
     "MoveTo",
+    "OnResizeHandler",
+    "OnTouchHandler",
     "QuadraticCurveTo",
     "Rect",
     "ResetTransform",
+    "Restore",
     "Rotate",
+    "RoundRect",
+    "Save",
     "Scale",
-    "Stroke",
-    "Translate",
-    "WriteText",
-    # States
-    "ClosedPathContext",
+    "SetFillStyle",
+    "SetLineDash",
+    "SetLineWidth",
+    "SetStrokeStyle",
     "State",
-    "FillContext",
-    "StrokeContext",
-    # Geometry
+    "Stroke",
+    "StrokeText",
+    "Translate",
     "arc_to_bezier",
     "sweepangle",
 ]

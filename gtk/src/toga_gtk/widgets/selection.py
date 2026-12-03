@@ -45,7 +45,7 @@ class Selection(Widget):
     #         selector=".toga, .toga button",
     #     )
 
-    def change(self, item):
+    def source_change(self, *, item):
         index = self.interface._items.index(item)
         selection = self.native.get_active()
         # Insert a new entry at the same index,
@@ -59,7 +59,7 @@ class Selection(Widget):
         # Changing the item text can change the layout size
         self.interface.refresh()
 
-    def insert(self, index, item):
+    def source_insert(self, *, index, item):
         if GTK_VERSION < (4, 0, 0):  # pragma: no-cover-if-gtk4
             with self.suspend_notifications():
                 self.native.insert_text(index, self.interface._title_for_item(item))
@@ -70,7 +70,7 @@ class Selection(Widget):
         else:  # pragma: no-cover-if-gtk3
             pass
 
-    def remove(self, index, item):
+    def source_remove(self, *, index, item):
         selection = self.native.get_active()
         with self.suspend_notifications():
             self.native.remove(index)
@@ -80,7 +80,7 @@ class Selection(Widget):
         if index == selection:
             self.native.set_active(0)
 
-    def clear(self):
+    def source_clear(self):
         if GTK_VERSION < (4, 0, 0):  # pragma: no-cover-if-gtk4
             with self.suspend_notifications():
                 self.native.remove_all()

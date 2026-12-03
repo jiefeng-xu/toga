@@ -18,8 +18,10 @@ You can populate an app's main window by passing a callable as the `startup` arg
 ```python
 import toga
 
+
 def create_content(app):
     return toga.Box(children=[toga.Label("Hello!")])
+
 
 app = toga.App("Simple App", "com.example.simple", startup=create_content)
 app.main_loop()
@@ -47,7 +49,7 @@ A Toga app will install a number of default commands to reflect core application
 
 As part of application startup, apps will also ensure that the locale has been set to match the language settings of the operating system.
 
-## Assigning a main window  { #assigning-main-window }
+## Assigning a main window { #assigning-main-window }
 
 An app *must* assign `main_window` as part of the startup process. However, the value that is assigned as the main window will affect the behavior of the app.
 
@@ -102,8 +104,6 @@ For details on how to define and register document types, refer to [the document
 ::: toga.App
 
 ::: toga.app.AppStartupMethod
-
-::: toga.app.BackgroundTask
 
 ::: toga.app.OnRunningHandler
 

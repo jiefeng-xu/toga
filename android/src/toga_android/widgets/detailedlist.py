@@ -211,16 +211,16 @@ class DetailedList(Widget):
     def after_on_refresh(self, widget, result):
         self._refresh_layout.setRefreshing(False)
 
-    def insert(self, index, item):
+    def source_insert(self, *, index, item):
         self._load_data()
 
-    def change(self, item):
+    def source_change(self, *, item):
         self._load_data()
 
-    def remove(self, index, item):
+    def source_remove(self, *, index, item):
         self._load_data()
 
-    def clear(self):
+    def source_clear(self):
         self._load_data()
 
     def _clear_selection(self):

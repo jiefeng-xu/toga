@@ -4,7 +4,7 @@
 
 - [Tutorials](tutorial/index.md)
     - tutorial/*
-- [How-to Guides](how-to/index.md)
+- [How-to guides](how-to/index.md)
     - [Contributing to Toga](how-to/contribute/index.md)
         - [First-time contributors](how-to/contribute/first-time-contributors.md)
         - What can I do?
@@ -31,11 +31,15 @@
         - What happens next?
             - [Pull request review process](how-to/contribute/next/pr-review.md)
             - [Release process](how-to/contribute/next/release.md)
+        - Policies
+            - [AI Policy](how-to/contribute/policies/ai-policy.md)
         - Style guides
             - [Code style guide](how-to/contribute/style/code-style-guide.md)
             - [Documentation style guide](how-to/contribute/style/docs-style-guide.md)
-    - Internal How-to guides
+    - Internal how-to guides
         - [How to cut a Toga release](how-to/internal/release.md)
+    - Upgrading from previous versions
+        - [Changes to Canvas in v0.5.4](how-to/upgrading/canvas-v0.5.4.md)
 - [Topic guides](topics/index.md)
     - topics/*
 - [Reference](reference/index.md)
@@ -56,7 +60,9 @@
         - Data representation
             - [Color](reference/api/data-representation/color.md)
             - [Constants](reference/api/data-representation/constants.md)
+            - [Column](reference/api/data-representation/column.md)
             - [Document](reference/api/data-representation/document.md)
+            - [DrawingAction](reference/api/data-representation/drawingaction.md)
             - [Paths](reference/api/data-representation/paths.md)
             - [Source](reference/api/data-representation/source.md)
             - [ListSource](reference/api/data-representation/listsource.md)
@@ -82,6 +88,6 @@
 - [About Toga](about/index.md)
     - [Why Toga?](about/philosophy.md)
     - [FAQ](about/faq.md)
-    - [Success Stories](about/success.md)
-    - [Release History](about/releases.md)
-    - [Toga's Road Map](about/roadmap.md)
+    - [Success stories](about/success.md)
+    - [Release history](about/releases.md)
+    - [Toga's road map](about/roadmap.md)

@@ -6,11 +6,10 @@ import locale
 import os
 import signal
 import sys
-import warnings
 import webbrowser
 from collections.abc import Coroutine, Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 
 from toga.command import Command, CommandSet
 from toga.constants import WindowState
@@ -18,7 +17,7 @@ from toga.documents import Document, DocumentSet
 from toga.handlers import simple_handler, wrapped_handler
 from toga.icons import Icon
 from toga.paths import Paths
-from toga.platform import get_platform_factory
+from toga.platform import get_factory
 from toga.statusicons import StatusIconSet
 from toga.window import MainWindow, Window, WindowSet
 
@@ -29,9 +28,6 @@ if TYPE_CHECKING:
     from toga.icons import IconContentT
     from toga.screens import Screen
     from toga.widgets.base import Widget
-
-# Make sure deprecation warnings are shown by default
-warnings.filterwarnings("default", category=DeprecationWarning)
 
 
 class AppStartupMethod(Protocol):
@@ -69,16 +65,6 @@ class OnExitHandler(Protocol):
             future versions.
         :returns: `True` if the app is allowed to exit; `False` if the app is not
             allowed to exit.
-        """
-
-
-class BackgroundTask(Protocol):
-    def __call__(self, app: App, **kwargs: Any) -> object:
-        """Code that should be executed as a background task.
-
-        :param app: The app that is handling the background task.
-        :param kwargs: Ensures compatibility with additional arguments introduced in
-            future versions.
         """
 
 
@@ -145,7 +131,7 @@ class App:
     _camera: Camera
     _location: Location
     _main_window: Window | str | None
-    _running_tasks: set[asyncio.Task] = set()
+    _running_tasks: ClassVar[set[asyncio.Task]] = set()
 
     BACKGROUND: str = "background app"
     """A constant that can be used as the main window to indicate that an app will
@@ -307,7 +293,7 @@ class App:
             self._description = self.metadata.get("Summary", None)
 
         # Get a platform factory.
-        self.factory = get_platform_factory()
+        self.factory = get_factory()
 
         # Instantiate the paths instance for this app.
         self._paths = Paths()
@@ -347,8 +333,7 @@ class App:
         self._main_window = App._UNDEFINED
         self._windows = WindowSet(self)
 
-        # Create the implementation. This will trigger any startup logic.
-        self.factory.App(interface=self)
+        self._impl = self.create()
 
     ######################################################################
     # App properties
@@ -427,9 +412,19 @@ class App:
 
     @property
     def is_bundled(self) -> bool:
-        """Has the app been bundled as a standalone binary,
-        or is it running as a Python script?"""
-        return Path(sys.executable).stem not in {
+        """Has the app been bundled as a standalone binary, or is it running
+        as a Python script?
+        """
+        # sys.executable may be overwritten to point at an actual python
+        # executable so that multiprocessing et al will work. Point at
+        # sys.orig_argv[0] instead, which is the original argv used to invoke
+        # the Python interpreter. If sys.orig_argv[0] doesn't exist, then we're
+        # definitely bundled (... and almost certainly on Android).
+        try:
+            exe = sys.orig_argv[0]
+        except IndexError:
+            exe = ""
+        return Path(exe).stem.lower() not in {
             "python",
             f"python{sys.version_info.major}",
             f"python{sys.version_info.major}.{sys.version_info.minor}",
@@ -438,6 +433,16 @@ class App:
     ######################################################################
     # App lifecycle
     ######################################################################
+
+    def create(self) -> Any:
+        """Create the implementation instance for this app.
+
+        Override this method on your app if you wish to install a customized
+        implementation class for this app.
+
+        :returns: A platform-specific implementation instance."""
+        # Create the implementation. This will trigger any startup logic.
+        return self.factory.App(interface=self)
 
     def request_exit(self):
         """Request an exit from the application.
@@ -526,12 +531,12 @@ class App:
             self._main_window = window
             try:
                 self._impl.set_main_window(window)
-            except Exception as e:
+            except Exception:
                 # If the main window could not be changed, revert to the previous value
                 # then reraise the exception
                 if old_window is not App._UNDEFINED:
                     self._main_window = old_window
-                raise e
+                raise
         else:
             raise ValueError(f"Don't know how to use {window!r} as a main window.")
 
@@ -875,28 +880,42 @@ class App:
             not have content.
         """
         if windows:
-            screen_window_dict = {}
-            if isinstance(windows, list):
-                for window, screen in zip(windows, self.screens, strict=False):
-                    screen_window_dict[screen] = window
-            elif isinstance(windows, dict):
-                screen_window_dict = windows
-            else:
-                raise ValueError(
-                    "Presentation layout should be a list of windows,"
-                    " or a dict mapping windows to screens."
-                )
+            # Exit any existing presentation mode before entering with new windows.
+            # Presentation mode is not cumulative: a new call replaces the previous one.
+            if self.in_presentation_mode:
+                self.exit_presentation_mode()
 
-            for screen, window in screen_window_dict.items():
+            match windows:
+                case dict():
+                    pass
+                case list():
+                    windows = dict(zip(self.screens, windows, strict=False))
+                case _:
+                    raise ValueError(
+                        "Presentation layout should be a list of windows, or a dict "
+                        "mapping windows to screens."
+                    )
+
+            for screen, window in windows.items():
                 window._impl._before_presentation_mode_screen = window.screen
                 window.screen = screen
                 window._impl.set_window_state(WindowState.PRESENTATION)
 
     def exit_presentation_mode(self) -> None:
         """Exit presentation mode."""
-        for window in self.windows:
-            if window.state == WindowState.PRESENTATION:
-                window._impl.set_window_state(WindowState.NORMAL)
+        # Guard against recursion: backend set_window_state guards may call
+        # exit_presentation_mode() when they see other windows still in
+        # presentation mode during the exit loop.
+        if self._impl._exiting_presentation:
+            return
+        self._impl._exiting_presentation = True
+
+        try:
+            for window in self.windows:
+                if window.state == WindowState.PRESENTATION:
+                    window._impl.set_window_state(WindowState.NORMAL)
+        finally:
+            self._impl._exiting_presentation = False
 
     ######################################################################
     # App events
@@ -922,111 +941,3 @@ class App:
 
         If necessary, the overridden method can be defined as an `async` coroutine.
         """
-
-    ######################################################################
-    # 2024-06: Backwards compatibility for <= 0.4.5
-    ######################################################################
-
-    def add_background_task(self, handler: BackgroundTask) -> None:
-        """**DEPRECATED** – Use [`asyncio.create_task`][], or override/assign
-        [`App.on_running()`][toga.App.on_running]."""
-        warnings.warn(
-            (
-                "App.add_background_task is deprecated. Use asyncio.create_task(), "
-                "or set an App.on_running() handler"
-            ),
-            DeprecationWarning,
-            stacklevel=2,
-        )
-
-        self.loop.call_soon_threadsafe(wrapped_handler(self, handler))
-
-    ######################################################################
-    # 2024-12: Backwards compatibility for < 0.5.0
-    ######################################################################
-
-    def exit_full_screen(self) -> None:
-        """**DEPRECATED** – Use
-        [`App.exit_presentation_mode()`][toga.App.exit_presentation_mode]."""
-        warnings.warn(
-            (
-                "`App.exit_full_screen()` is deprecated. "
-                "Use `App.exit_presentation_mode()` instead."
-            ),
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        if self.in_presentation_mode:
-            self.exit_presentation_mode()
-
-    @property
-    def is_full_screen(self) -> bool:
-        """**DEPRECATED** – Use
-        [`App.in_presentation_mode`][toga.App.in_presentation_mode]."""
-        warnings.warn(
-            (
-                "`App.is_full_screen` is deprecated. "
-                "Use `App.in_presentation_mode` instead."
-            ),
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return self.in_presentation_mode
-
-    def set_full_screen(self, *windows: Window) -> None:
-        """**DEPRECATED** – Use
-        [`App.enter_presentation_mode()`][toga.App.enter_presentation_mode] and
-        [`App.exit_presentation_mode()`][toga.App.exit_presentation_mode]."""
-        warnings.warn(
-            (
-                "`App.set_full_screen()` is deprecated. "
-                "Use `App.enter_presentation_mode()` instead."
-            ),
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        self.exit_presentation_mode()
-        if windows:
-            self.enter_presentation_mode(list(windows))
-
-    ######################################################################
-    # End backwards compatibility
-    ######################################################################
-
-
-######################################################################
-# 2024-08: Backwards compatibility for <= 0.4.5
-######################################################################
-
-
-class DocumentApp(App):
-    def __init__(self, *args, **kwargs):
-        """**DEPRECATED** - [`toga.DocumentApp`][] can be replaced with
-        [`toga.App`][].
-        """
-        warnings.warn(
-            "toga.DocumentApp is no longer required. Use toga.App instead",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        # Convert document types from dictionary format to list format.
-        # The old API guaranteed that document_types was provided
-        kwargs["document_types"] = list(kwargs["document_types"].values())
-
-        super().__init__(*args, **kwargs)
-
-    @property
-    def document_types(self) -> dict[str, type[Document]]:
-        """**DEPRECATED** - Use `documents.types`; extensions can be
-        obtained from the individual document classes itself.
-        """
-        warnings.warn(
-            "App.document_types is deprecated. Use App.documents.types",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return {
-            extension: doc_type
-            for doc_type in self.documents.types
-            for extension in doc_type.extensions
-        }

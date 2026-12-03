@@ -19,16 +19,16 @@ class Tree(Widget):
         self._action("change source", source=source)
         self.interface.on_select()
 
-    def insert(self, index, item, parent=None):
+    def source_insert(self, *, index, item, parent=None):
         self._action("insert node", parent=parent, index=index, item=item)
 
-    def change(self, item):
+    def source_change(self, *, item):
         self._action("change node", item=item)
 
-    def remove(self, index, item, parent=None):
+    def source_remove(self, *, index, item, parent=None):
         self._action("remove node", parent=parent, index=index, item=item)
 
-    def clear(self):
+    def source_clear(self):
         self._action("clear")
 
     def get_selection(self):
@@ -54,8 +54,8 @@ class Tree(Widget):
     def collapse_all(self):
         self._action("collapse all")
 
-    def insert_column(self, index, heading, accessor):
-        self._action("insert column", index=index, heading=heading, accessor=accessor)
+    def insert_column(self, index, column):
+        self._action("insert column", index=index, column=column)
 
     def remove_column(self, index):
         self._action("remove column", index=index)

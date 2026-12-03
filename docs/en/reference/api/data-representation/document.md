@@ -24,12 +24,12 @@ class ExampleDocument(toga.Document):
     def read(self):
         # Read the content of the file represented by the document, and populate the
         # widgets in the main window with that content.
-        with self.path.open() as f:
+        with self.path.open(encoding="utf-8") as f:
             self.main_window.content.value = f.read()
 
     def write(self):
         # Save the content currently displayed by the main window.
-        with self.path.open("w") as f:
+        with self.path.open("w", encoding="utf-8") as f:
             f.write(self.main_window.content.value)
 ```
 
@@ -49,15 +49,17 @@ In the following example, the app will be able to manage documents of type `Exam
 ```python
 import toga
 
+
 class ExampleApp(toga.App):
     def startup(self):
         # The app does not have a single main window
         self.main_window = None
 
+
 app = ExampleApp(
     "Document App",
     "com.example.documentapp",
-    document_types=[ExampleDocument, OtherDocument]
+    document_types=[ExampleDocument, OtherDocument],
 )
 
 app.main_loop()

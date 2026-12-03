@@ -9,16 +9,16 @@ class Table(Widget):
         self._action("change source", source=source)
         self.interface.on_select()
 
-    def insert(self, index, item):
+    def source_insert(self, *, index, item):
         self._action("insert row", index=index, item=item)
 
-    def change(self, item):
+    def source_change(self, *, item):
         self._action("change row", item=item)
 
-    def remove(self, index, item):
+    def source_remove(self, *, index, item):
         self._action("remove row", item=item, index=index)
 
-    def clear(self):
+    def source_clear(self):
         self._action("clear")
 
     def get_selection(self):
@@ -30,8 +30,8 @@ class Table(Widget):
     def scroll_to_row(self, row):
         self._action("scroll to row", row=row)
 
-    def insert_column(self, index, heading, accessor):
-        self._action("insert column", index=index, heading=heading, accessor=accessor)
+    def insert_column(self, index, column):
+        self._action("insert column", index=index, column=column)
 
     def remove_column(self, index):
         self._action("remove column", index=index)

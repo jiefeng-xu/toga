@@ -1,23 +1,27 @@
 import pytest
 
-from toga.colors import REBECCAPURPLE, rgb
+from toga.colors import BLUE, REBECCAPURPLE, rgb
 from toga.constants import FillRule
 from toga.widgets.canvas import (
-    ClosedPathContext,
-    FillContext,
-    LineTo,
+    ClosePath,
+    Fill,
+    Rotate,
+    Scale,
     State,
-    StrokeContext,
+    Stroke,
+    Translate,
 )
 from toga_dummy.utils import assert_action_performed
 
 REBECCA_PURPLE_COLOR = rgb(102, 51, 153)
+BLACK_COLOR = rgb(0, 0, 0)
+BLUE_COLOR = rgb(0, 0, 255)
 
 
 def test_sub_state(widget):
     """A state can produce a sub-state."""
-    with widget.root_state.state() as sub_state:
-        sub_state.line_to(30, 40)
+    with widget.state() as sub_state:
+        widget.line_to(30, 40)
     # A fresh state has been created as a sub-state of the canvas.
     assert isinstance(sub_state, State)
     assert sub_state is not widget.root_state
@@ -33,59 +37,66 @@ def test_sub_state(widget):
     ]
 
 
-@pytest.mark.parametrize(
-    "kwargs, args_repr, has_move, properties",
-    [
-        # Defaults
-        (
-            {},
-            "x=None, y=None",
-            False,
-            {"x": None, "y": None},
-        ),
-        # X only
-        (
-            {"x": 10},
-            "x=10, y=None",
-            False,
-            {"x": 10, "y": None},
-        ),
-        # Y only
-        (
-            {"y": 20},
-            "x=None, y=20",
-            False,
-            {"x": None, "y": 20},
-        ),
-        # X and Y
-        (
-            {"x": 10, "y": 20},
-            "x=10, y=20",
-            True,
-            {"x": 10, "y": 20},
-        ),
-    ],
-)
-def test_closed_path(widget, kwargs, args_repr, has_move, properties):
+def test_state_parameters(widget):
+    """Drawing context attributes can be set as parameters to state()."""
+
+    def assert_attrs(canvas, fill_style, stroke_style, line_width, line_dash):
+        assert canvas.fill_style == fill_style
+        assert canvas.stroke_style == stroke_style
+        assert canvas.line_width == line_width
+        assert canvas.line_dash == line_dash
+
+    # Can't hurt to double-check the defaults.
+    assert_attrs(widget, BLACK_COLOR, BLACK_COLOR, 1.0, [])
+
+    with widget.state(fill_style=REBECCAPURPLE) as state_1:
+        assert repr(state_1) == f"State(fill_style={REBECCA_PURPLE_COLOR!r})"
+        assert_attrs(widget, REBECCA_PURPLE_COLOR, BLACK_COLOR, 1.0, [])
+
+        with widget.state(line_width=3.0, line_dash=[1, 2]) as state_2:
+            assert repr(state_2) == "State(line_width=3.000, line_dash=[1, 2])"
+            assert_attrs(widget, REBECCA_PURPLE_COLOR, BLACK_COLOR, 3.0, [1, 2])
+
+            # Override one that's already been set.
+            with widget.state(fill_style=BLUE) as state_3:
+                assert repr(state_3) == f"State(fill_style={BLUE_COLOR!r})"
+                assert_attrs(widget, BLUE_COLOR, BLACK_COLOR, 3.0, [1, 2])
+
+            with widget.state(stroke_style=BLUE) as state_4:
+                assert_attrs(widget, REBECCA_PURPLE_COLOR, BLUE_COLOR, 3.0, [1, 2])
+                assert repr(state_4) == f"State(stroke_style={BLUE_COLOR!r})"
+
+    # Set all at once
+    with widget.state(
+        fill_style=BLUE,
+        stroke_style=REBECCAPURPLE,
+        line_dash=[3, 2, 1],
+        line_width=10.0,
+    ) as state_5:
+        assert_attrs(widget, BLUE_COLOR, REBECCA_PURPLE_COLOR, 10.000, [3, 2, 1])
+        assert repr(state_5) == (
+            f"State(fill_style={BLUE_COLOR!r}, stroke_style={REBECCA_PURPLE_COLOR!r}, "
+            "line_width=10.000, line_dash=[3, 2, 1])"
+        )
+
+
+def test_closed_path(widget):
     """A state can produce a ClosedPath sub-state."""
-    with widget.root_state.ClosedPath(**kwargs) as closed_path:
-        closed_path.line_to(30, 40)
+    with widget.close_path() as closed_path:
+        widget.line_to(30, 40)
 
     # A fresh state has been created as a sub-state of the canvas.
-    assert isinstance(closed_path, ClosedPathContext)
-    assert repr(closed_path) == f"ClosedPathContext({args_repr})"
+    assert isinstance(closed_path, ClosePath)
+    assert repr(closed_path) == "ClosePath()"
 
     assert_action_performed(widget, "redraw")
 
-    # All the attributes can be retrieved.
-    for attr, value in properties.items():
-        assert getattr(closed_path, attr) == value
+    # No attributes to test.
 
     # The first and last instructions can be ignored; they're the root canvas state
     assert widget._impl.draw_instructions[1:-1] == [
         "save",
         "begin path",
-    ] + ([("move to", {"x": 10, "y": 20})] if has_move else []) + [
         ("line to", {"x": 30, "y": 40}),
         "close path",
         "restore",
@@ -93,267 +104,135 @@ def test_closed_path(widget, kwargs, args_repr, has_move, properties):
 
 
 @pytest.mark.parametrize(
-    "kwargs, args_repr, has_move, properties",
+    "kwargs, args_repr, properties",
     [
         # Defaults
         (
             {},
-            "x=None, y=None, color=None, fill_rule=FillRule.NONZERO",
-            False,
+            "fill_rule=FillRule.NONZERO",
             {
-                "x": None,
-                "y": None,
-                "color": None,
                 "fill_rule": FillRule.NONZERO,
+                "fill_style": None,
             },
         ),
-        # X only
+        # Fill style
         (
-            {"x": 10},
-            "x=10, y=None, color=None, fill_rule=FillRule.NONZERO",
-            False,
-            {"x": 10, "y": None, "color": None, "fill_rule": FillRule.NONZERO},
+            {"fill_style": REBECCAPURPLE},
+            (f"fill_rule=FillRule.NONZERO, fill_style={REBECCA_PURPLE_COLOR!r}"),
+            {"fill_rule": FillRule.NONZERO, "fill_style": REBECCA_PURPLE_COLOR},
         ),
-        # Y only
+        # Explicitly don't set fill style
         (
-            {"y": 20},
-            "x=None, y=20, color=None, fill_rule=FillRule.NONZERO",
-            False,
-            {"x": None, "y": 20, "color": None, "fill_rule": FillRule.NONZERO},
-        ),
-        # X and Y
-        (
-            {"x": 10, "y": 20},
-            "x=10, y=20, color=None, fill_rule=FillRule.NONZERO",
-            True,
-            {"x": 10, "y": 20, "color": None, "fill_rule": FillRule.NONZERO},
-        ),
-        # Color
-        (
-            {"color": REBECCAPURPLE},
-            (
-                f"x=None, y=None, color={REBECCA_PURPLE_COLOR!r}, "
-                "fill_rule=FillRule.NONZERO"
-            ),
-            False,
-            {
-                "x": None,
-                "y": None,
-                "color": REBECCA_PURPLE_COLOR,
-                "fill_rule": FillRule.NONZERO,
-            },
-        ),
-        # Explicitly don't set color
-        (
-            {"color": None},
-            "x=None, y=None, color=None, fill_rule=FillRule.NONZERO",
-            False,
-            {
-                "x": None,
-                "y": None,
-                "color": None,
-                "fill_rule": FillRule.NONZERO,
-            },
+            {"fill_style": None},
+            "fill_rule=FillRule.NONZERO",
+            {"fill_rule": FillRule.NONZERO, "fill_style": None},
         ),
         # Fill Rule
         (
-            {"x": None, "y": None, "fill_rule": FillRule.EVENODD},
-            "x=None, y=None, color=None, fill_rule=FillRule.EVENODD",
-            False,
-            {
-                "x": None,
-                "y": None,
-                "color": None,
-                "fill_rule": FillRule.EVENODD,
-            },
+            {"fill_rule": FillRule.EVENODD},
+            "fill_rule=FillRule.EVENODD",
+            {"fill_style": None, "fill_rule": FillRule.EVENODD},
         ),
         # All args
         (
-            {"x": 10, "y": 20, "color": REBECCAPURPLE, "fill_rule": FillRule.EVENODD},
-            f"x=10, y=20, color={REBECCA_PURPLE_COLOR!r}, fill_rule=FillRule.EVENODD",
-            True,
-            {
-                "x": 10,
-                "y": 20,
-                "color": REBECCA_PURPLE_COLOR,
-                "fill_rule": FillRule.EVENODD,
-            },
+            {"fill_rule": FillRule.EVENODD, "fill_style": REBECCAPURPLE},
+            f"fill_rule=FillRule.EVENODD, fill_style={REBECCA_PURPLE_COLOR!r}",
+            {"fill_rule": FillRule.EVENODD, "fill_style": REBECCA_PURPLE_COLOR},
         ),
     ],
 )
-def test_fill(widget, kwargs, args_repr, has_move, properties):
+def test_fill(widget, kwargs, args_repr, properties):
     """A state can produce a Fill sub-state."""
-    with widget.root_state.Fill(**kwargs) as fill:
-        fill.line_to(30, 40)
+    with widget.fill(**kwargs) as fill:
+        widget.line_to(30, 40)
 
     # A fresh state has been created as a sub-state of the canvas.
-    assert isinstance(fill, FillContext)
-    assert repr(fill) == f"FillContext({args_repr})"
+    assert isinstance(fill, Fill)
+    assert repr(fill) == f"Fill({args_repr})"
 
     # All the attributes can be retrieved.
     for attr, value in properties.items():
         assert getattr(fill, attr) == value
 
-    # The first and last instructions can be ignored; they're the root canvas state
     commands = [
         "save",
-        ("set fill style", color)
-        if (color := properties["color"]) is not None
-        else None,
+        (
+            ("set fill style", fill_style)
+            if (fill_style := properties["fill_style"]) is not None
+            else None
+        ),
         "begin path",
-        ("move to", {"x": properties["x"], "y": properties["y"]}) if has_move else None,
         ("line to", {"x": 30, "y": 40}),
         ("fill", {"fill_rule": properties["fill_rule"]}),
         "restore",
     ]
 
+    # The first and last instructions can be ignored; they're the root canvas state
     assert widget._impl.draw_instructions[1:-1] == [
         command for command in commands if command is not None
     ]
 
 
 @pytest.mark.parametrize(
-    "kwargs, args_repr, has_move, properties",
+    "kwargs, args_repr, properties",
     [
         # Defaults
         (
             {},
-            "x=None, y=None, color=None, line_width=None, line_dash=None",
-            False,
-            {
-                "x": None,
-                "y": None,
-                "color": None,
-                "line_width": None,
-                "line_dash": None,
-            },
-        ),
-        # X only
-        (
-            {"x": 10},
-            "x=10, y=None, color=None, line_width=None, line_dash=None",
-            False,
-            {
-                "x": 10,
-                "y": None,
-                "color": None,
-                "line_width": None,
-                "line_dash": None,
-            },
-        ),
-        # Y only
-        (
-            {"y": 20},
-            "x=None, y=20, color=None, line_width=None, line_dash=None",
-            False,
-            {
-                "x": None,
-                "y": 20,
-                "color": None,
-                "line_width": None,
-                "line_dash": None,
-            },
-        ),
-        # X and Y
-        (
-            {"x": 10, "y": 20},
-            "x=10, y=20, color=None, line_width=None, line_dash=None",
-            True,
-            {
-                "x": 10,
-                "y": 20,
-                "color": None,
-                "line_width": None,
-                "line_dash": None,
-            },
+            "",
+            {"stroke_style": None, "line_width": None, "line_dash": None},
         ),
         # Color
         (
-            {"color": REBECCAPURPLE},
-            (
-                f"x=None, y=None, color={REBECCA_PURPLE_COLOR!r}, "
-                f"line_width=None, line_dash=None"
-            ),
-            False,
+            {"stroke_style": REBECCAPURPLE},
+            f"stroke_style={REBECCA_PURPLE_COLOR!r}",
             {
-                "x": None,
-                "y": None,
-                "color": REBECCA_PURPLE_COLOR,
+                "stroke_style": REBECCA_PURPLE_COLOR,
                 "line_width": None,
                 "line_dash": None,
             },
         ),
-        # Explicitly don't set color
+        # Explicitly don't set stroke_style
         (
-            {"color": None},
-            "x=None, y=None, color=None, line_width=None, line_dash=None",
-            False,
-            {
-                "x": None,
-                "y": None,
-                "color": None,
-                "line_width": None,
-                "line_dash": None,
-            },
+            {"stroke_style": None},
+            "",
+            {"stroke_style": None, "line_width": None, "line_dash": None},
         ),
         # Line width
         (
-            {"x": None, "y": None, "line_width": 4.5},
-            "x=None, y=None, color=None, line_width=4.5, line_dash=None",
-            False,
-            {
-                "x": None,
-                "y": None,
-                "color": None,
-                "line_width": 4.5,
-                "line_dash": None,
-            },
+            {"line_width": 4.5},
+            "line_width=4.500",
+            {"stroke_style": None, "line_width": 4.5, "line_dash": None},
         ),
         # Line dash
         (
-            {"x": None, "y": None, "line_dash": [2, 7]},
-            "x=None, y=None, color=None, line_width=None, line_dash=[2, 7]",
-            False,
-            {
-                "x": None,
-                "y": None,
-                "color": None,
-                "line_width": None,
-                "line_dash": [2, 7],
-            },
+            {"line_dash": [2, 7]},
+            "line_dash=[2, 7]",
+            {"stroke_style": None, "line_width": None, "line_dash": [2, 7]},
         ),
         # All args
         (
-            {
-                "x": 10,
-                "y": 20,
-                "color": REBECCAPURPLE,
-                "line_width": 4.5,
-                "line_dash": [2, 7],
-            },
+            {"stroke_style": REBECCAPURPLE, "line_width": 4.5, "line_dash": [2, 7]},
             (
-                f"x=10, y=20, color={REBECCA_PURPLE_COLOR!r}, "
-                f"line_width=4.5, line_dash=[2, 7]"
+                f"stroke_style={REBECCA_PURPLE_COLOR!r}, line_width=4.500, "
+                "line_dash=[2, 7]"
             ),
-            True,
             {
-                "x": 10,
-                "y": 20,
-                "color": REBECCA_PURPLE_COLOR,
+                "stroke_style": REBECCA_PURPLE_COLOR,
                 "line_width": 4.5,
                 "line_dash": [2, 7],
             },
         ),
     ],
 )
-def test_stroke(widget, kwargs, args_repr, has_move, properties):
+def test_stroke(widget, kwargs, args_repr, properties):
     """A state can produce a Stroke sub-state."""
-    with widget.root_state.Stroke(**kwargs) as stroke:
-        stroke.line_to(30, 40)
+    with widget.stroke(**kwargs) as stroke:
+        widget.line_to(30, 40)
 
     # A fresh state has been created as a sub-state of the canvas.
-    assert isinstance(stroke, StrokeContext)
-    assert repr(stroke) == f"StrokeContext({args_repr})"
+    assert isinstance(stroke, Stroke)
+    assert repr(stroke) == f"Stroke({args_repr})"
 
     # All the attributes can be retrieved.
     for attr, value in properties.items():
@@ -361,17 +240,22 @@ def test_stroke(widget, kwargs, args_repr, has_move, properties):
 
     commands = [
         "save",
-        ("set stroke style", color)
-        if (color := properties["color"]) is not None
-        else None,
-        ("set line width", line_width)
-        if (line_width := properties["line_width"]) is not None
-        else None,
-        ("set line dash", line_dash)
-        if (line_dash := properties["line_dash"]) is not None
-        else None,
+        (
+            ("set stroke style", stroke_style)
+            if (stroke_style := properties["stroke_style"]) is not None
+            else None
+        ),
+        (
+            ("set line width", line_width)
+            if (line_width := properties["line_width"]) is not None
+            else None
+        ),
+        (
+            ("set line dash", line_dash)
+            if (line_dash := properties["line_dash"]) is not None
+            else None
+        ),
         "begin path",
-        ("move to", {"x": properties["x"], "y": properties["y"]}) if has_move else None,
         ("line to", {"x": 30, "y": 40}),
         "stroke",
         "restore",
@@ -383,168 +267,132 @@ def test_stroke(widget, kwargs, args_repr, has_move, properties):
     ]
 
 
-def test_order_change(widget):
-    """The order of state objects can be changed."""
-    # Initially nothing on the state.
-    assert len(widget.root_state) == 0
+def test_transforms(widget):
+    """Rotate, scale, and translate can be used as context managers."""
+    with widget.rotate(3) as rotate:
+        widget.move_to(10, 10)
 
-    # Set up an inner state that has contained operations, including a sub-state
-    widget.root_state.line_to(0, 0)
-    with widget.root_state.state() as state:
-        state.line_to(10, 20)
-        second = state.line_to(20, 30)
-        with state.Fill() as fill:
-            fill.line_to(25, 25)
-        state.line_to(30, 40)
-        state.line_to(40, 50)
-    widget.root_state.line_to(99, 99)
+    with widget.scale(2, 2) as scale, widget.translate(0, 10) as translate:
+        widget.move_to(0, 0)
 
-    # Counts are as expected
-    assert len(widget.root_state) == 3
-    assert len(state) == 5
-    assert len(fill) == 1
+    widget.line_to(100, 100)
 
-    # Initial draw instructions are as expected
-    assert widget._impl.draw_instructions == [
+    assert isinstance(rotate, Rotate)
+    assert repr(rotate) == "Rotate(radians=3)"
+    assert rotate.radians == 3
+
+    assert isinstance(scale, Scale)
+    assert repr(scale) == "Scale(sx=2, sy=2)"
+    assert scale.sx == 2
+    assert scale.sy == 2
+
+    assert isinstance(translate, Translate)
+    assert repr(translate) == "Translate(tx=0, ty=10)"
+    assert translate.tx == 0
+    assert translate.ty == 10
+    assert widget._impl.draw_instructions[1:-1] == [
         "save",
-        ("line to", {"x": 0, "y": 0}),
+        ("rotate", {"radians": 3}),
+        ("move to", {"x": 10, "y": 10}),
+        "restore",
         "save",
-        ("line to", {"x": 10, "y": 20}),
-        ("line to", {"x": 20, "y": 30}),
-        # Begin fill
+        ("scale", {"sx": 2, "sy": 2}),
         "save",
-        "begin path",
-        ("line to", {"x": 25, "y": 25}),
-        ("fill", {"fill_rule": FillRule.NONZERO}),
+        ("translate", {"tx": 0, "ty": 10}),
+        ("move to", {"x": 0, "y": 0}),
         "restore",
-        # End fill
-        ("line to", {"x": 30, "y": 40}),
-        ("line to", {"x": 40, "y": 50}),
         "restore",
-        ("line to", {"x": 99, "y": 99}),
-        "restore",
+        ("line to", {"x": 100, "y": 100}),
     ]
 
-    # Remove the second draw instruction
-    state.remove(second)
 
-    # Drawing objects are as expected
-    assert len(widget.root_state) == 3
-    for i, cls in enumerate([LineTo, State, LineTo]):
-        assert isinstance(widget.root_state[i], cls)
-    with pytest.raises(IndexError):
-        widget.root_state[3]
+def assert_contents(container, contains: list, doesnt_contain: list):
+    """Assert that the container contains (and doesn't contain) specified objects."""
+    for item in contains:
+        assert item in container
 
-    assert len(state) == 4
-    assert len(fill) == 1
+    for item in doesnt_contain:
+        assert item not in container
 
-    # Draw instructions no longer have the second
-    assert widget._impl.draw_instructions == [
-        "save",
-        ("line to", {"x": 0, "y": 0}),
-        "save",
-        ("line to", {"x": 10, "y": 20}),
-        # Begin fill
-        "save",
-        "begin path",
-        ("line to", {"x": 25, "y": 25}),
-        ("fill", {"fill_rule": FillRule.NONZERO}),
-        "restore",
-        # End fill
-        ("line to", {"x": 30, "y": 40}),
-        ("line to", {"x": 40, "y": 50}),
-        "restore",
-        ("line to", {"x": 99, "y": 99}),
-        "restore",
-    ]
 
-    # Insert the second draw instruction at index 3
-    state.insert(3, second)
+def test_contains(widget):
+    """Whether a drawing action is in a state can be tested."""
+    with widget.stroke() as stroke:
+        reset_transform = widget.reset_transform()
+        with widget.fill() as fill:
+            line_to = widget.line_to(0, 0)
+        close_path = widget.close_path()
 
-    # Counts are as expected
-    assert len(widget.root_state) == 3
-    assert len(state) == 5
-    assert len(fill) == 1
+    scale = Scale(1, 1)
 
-    # Draw instructions show the new position
-    assert widget._impl.draw_instructions == [
-        "save",
-        ("line to", {"x": 0, "y": 0}),
-        "save",
-        ("line to", {"x": 10, "y": 20}),
-        # Begin fill
-        "save",
-        "begin path",
-        ("line to", {"x": 25, "y": 25}),
-        ("fill", {"fill_rule": FillRule.NONZERO}),
-        "restore",
-        # End fill
-        ("line to", {"x": 30, "y": 40}),
-        ("line to", {"x": 20, "y": 30}),
-        ("line to", {"x": 40, "y": 50}),
-        "restore",
-        ("line to", {"x": 99, "y": 99}),
-        "restore",
-    ]
+    # Assign a couple of shorthands for testing
+    root = widget.root_state
+    everything = [root, stroke, reset_transform, fill, line_to, close_path, scale]
 
-    # Remove the fill state
-    state.remove(fill)
+    assert_contents(
+        widget.root_state,
+        contains=[stroke, reset_transform, fill, line_to, close_path],
+        doesnt_contain=[root, scale],
+    )
 
-    # Counts are as expected
-    assert len(widget.root_state) == 3
-    assert len(state) == 4
-    assert len(fill) == 1
+    assert_contents(
+        stroke,
+        contains=[reset_transform, fill, line_to, close_path],
+        doesnt_contain=[root, stroke, scale],
+    )
 
-    # Draw instructions show the new position
-    assert widget._impl.draw_instructions == [
-        "save",
-        ("line to", {"x": 0, "y": 0}),
-        "save",
-        ("line to", {"x": 10, "y": 20}),
-        ("line to", {"x": 30, "y": 40}),
-        ("line to", {"x": 20, "y": 30}),
-        ("line to", {"x": 40, "y": 50}),
-        "restore",
-        ("line to", {"x": 99, "y": 99}),
-        "restore",
-    ]
+    assert_contents(
+        reset_transform,
+        contains=[],
+        doesnt_contain=everything,
+    )
 
-    # Insert the fill state at a negative index
-    state.insert(-1, fill)
-    # Draw instructions show the new position
-    assert widget._impl.draw_instructions == [
-        "save",
-        ("line to", {"x": 0, "y": 0}),
-        "save",
-        ("line to", {"x": 10, "y": 20}),
-        ("line to", {"x": 30, "y": 40}),
-        ("line to", {"x": 20, "y": 30}),
-        # Begin fill
-        "save",
-        "begin path",
-        ("line to", {"x": 25, "y": 25}),
-        ("fill", {"fill_rule": FillRule.NONZERO}),
-        "restore",
-        # End fill
-        ("line to", {"x": 40, "y": 50}),
-        "restore",
-        ("line to", {"x": 99, "y": 99}),
-        "restore",
-    ]
+    assert_contents(
+        fill,
+        contains=[line_to],
+        doesnt_contain=[root, stroke, reset_transform, fill, close_path, scale],
+    )
 
-    # Clear the state
-    state.clear()
+    assert_contents(
+        close_path,
+        contains=[],
+        doesnt_contain=everything,
+    )
 
-    # Counts are as expected
-    assert len(widget.root_state) == 3
-    assert len(state) == 0
+    assert_contents(
+        scale,
+        contains=[],
+        doesnt_contain=everything,
+    )
 
-    # No draw instructions other than the outer state.
-    assert widget._impl.draw_instructions == [
-        "save",
-        ("line to", {"x": 0, "y": 0}),
-        "save",
-        "restore",
-        ("line to", {"x": 99, "y": 99}),
-        "restore",
-    ]
+
+NON_REENTRANT_MATCH = (
+    r"A Canvas context manager can only be entered once, and only before any "
+    r"subsequent drawing actions are added\."
+)
+
+
+def test_enter_open_state(widget):
+    """Attempting to enter a currently open state is an error."""
+    with widget.stroke() as stroke:  # noqa: SIM117
+        with pytest.raises(RuntimeError, match=NON_REENTRANT_MATCH):
+            with stroke:
+                pass
+
+
+def test_enter_closed_state(widget):
+    """Attempting to enter a previously open (now closed) state is an error."""
+    with widget.stroke() as stroke:
+        pass
+
+    with pytest.raises(RuntimeError, match=NON_REENTRANT_MATCH), stroke:
+        pass
+
+
+def test_enter_state_out_of_order(widget):
+    """Attempting to enter a state manager after making other actions is an error."""
+    stroke = widget.stroke()
+    widget.rect(0, 0, 0, 0)
+
+    with pytest.raises(RuntimeError, match=NON_REENTRANT_MATCH), stroke:
+        pass
